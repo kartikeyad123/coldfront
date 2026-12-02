@@ -32,7 +32,8 @@ def cycle_html(cyc, m_ref, Q_evap_kW, W_kW, eta=None):
 _T = r"""
 <div id="cv" style="font-family:'Inter',sans-serif;color:#E6E8EB">
 <style>@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap');
-html,body{margin:0;background:transparent}
+html,body{margin:0;background:transparent;overflow:hidden;color-scheme:dark}
+ *{scrollbar-width:thin;scrollbar-color:#2A313B transparent}
 #cv svg text{font-family:'IBM Plex Mono',monospace}
 #cv .t{font-family:'Inter',sans-serif;font-weight:600;letter-spacing:.06em}
 #cv .c{cursor:pointer} #cv .c .f{transition:stroke-width .15s} #cv .c:hover .f{stroke-width:3.2} #cv .c.sel .f{stroke-width:3.6}

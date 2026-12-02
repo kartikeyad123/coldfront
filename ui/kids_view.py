@@ -24,7 +24,8 @@ _T = r"""
 <div id="pop"><div class="box"><button class="x" id="popx" aria-label="Close">×</button><div id="popb"></div><button class="big" id="popok">Continue</button></div></div>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Inter:wght@400;500;600;700&display=swap');
-html,body{margin:0;background:transparent}
+html,body{margin:0;background:transparent;overflow:hidden;color-scheme:dark}
+ *{scrollbar-width:thin;scrollbar-color:#2A313B transparent}
 #kg{font-family:'Inter',sans-serif;color:#E6E8EB;max-width:980px;margin:0 auto;user-select:none;-webkit-user-select:none}
 #kg h2{font-size:26px;margin:0 0 4px 0;font-weight:700}
 #kg .sub{color:#B4BAC2;font-size:16px;margin-bottom:12px}

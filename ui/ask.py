@@ -313,7 +313,7 @@ def a_improve(day, S, c):
 
 
 def a_grade(day, S, c):
-    return ("<b>Each attempt at a work order earns a grade from its margins.</b> A: every target met and the efficiency target beaten by the amount "
+    return ("<b>Each attempt at a mission earns a grade from its margins.</b> A: every target met and the efficiency target beaten by the amount "
             "in the “For an A” column. B: every target met. C: servers safe but an efficiency target missed. D: a safety limit crossed. "
             "The Console has no targets and no grade.")
 

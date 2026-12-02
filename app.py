@@ -49,7 +49,7 @@ from ui.art import ART, alert
 st.set_page_config(page_title="COLDFRONT", page_icon="❄", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(CSS, unsafe_allow_html=True)
 
-VIEWS = ["Home", "Work orders", "Console", "Chiller lab", "Compare", "Proof", "Build a chiller"]
+VIEWS = ["Home", "Missions", "Console", "Chiller lab", "Compare", "Proof", "Build a chiller"]
 GWP = {"R134a": "GWP 1430", "R1234ze(E)": "GWP 1", "R717": "GWP 0", "R290": "GWP 3"}
 PRESETS = {
     "As built": dict(),
@@ -490,7 +490,7 @@ if view == "Home":
              "<b>What you will learn.</b> How a chiller moves heat, why a smaller temperature lift saves energy, when outside "
              "air can cool for free, and what water, storage and liquid cooling each buy you.", "cf-learn")
         b = st.columns(2)
-        b[0].button("Start first shift", type="primary", width="stretch", on_click=go, args=("Work orders",),
+        b[0].button("Start first mission", type="primary", width="stretch", on_click=go, args=("Missions",),
                     kwargs=dict(wo_key="first_shift"), icon=":material/play_arrow:")
         b[1].button("New to this? Build a chiller", width="stretch", on_click=go, args=("Build a chiller",), icon=":material/extension:",
                     help="A three-minute game with no engineering needed.")
@@ -514,7 +514,7 @@ if view == "Home":
     m[2].markdown(fact(f"{lost:.1f} % lost", "of a day's computing when one chiller fails during a night training run"), unsafe_allow_html=True)
     st.markdown('<div class="cf-mono">PUE = total power ÷ computer power. 1.00 would be perfect; lower is better.</div>', unsafe_allow_html=True)
     H("Where to go")
-    card("<b>Work orders</b> are six missions with targets and a grade; the shift pauses when something happens so you can react.<br>"
+    card("<b>Missions</b> are six shifts with targets and a grade; the shift pauses when something happens so you can react.<br>"
          "<b>Console</b> is free play, and has <b>Ask the plant</b>: type a question in your own words.<br>"
          "<b>Chiller lab</b> is one refrigeration cycle on its own. <b>Compare</b> runs two plans side by side. "
          "<b>Proof</b> shows how the model was checked.<br>"
@@ -523,10 +523,10 @@ if view == "Home":
     T.tour("home", T.HOME, FORCE)
 
 # ---------------------------------------------------------------- WORK ORDERS
-elif view == "Work orders":
+elif view == "Missions":
     key = st.session_state.get("wo_key")
     if key not in WORK_ORDERS:
-        st.markdown("### Work orders")
+        st.markdown("### Missions")
         G = st.session_state["grades"]
         rank, cleared, gold = rank_of(G)
         nxt = next((o.key for o in ORDERS if G.get(o.key) not in ("A", "B")), None)
@@ -549,7 +549,7 @@ elif view == "Work orders":
                          f'{"" if g else "<span class=\"tag new\">NEW</span>"}</div>'
                          f'<div style="color:#B4BAC2;padding-right:{50 if g else 0}px">{BLURB[o.key]}</div>'
                          f'<div class="med">{medal(g, 46) if g else ""}</div></div>')
-                    st.button("Replay" if g else "Play", key="open" + o.key, width="stretch", on_click=go, args=("Work orders",),
+                    st.button("Replay" if g else "Play", key="open" + o.key, width="stretch", on_click=go, args=("Missions",),
                               kwargs=dict(wo_key=o.key), type="primary" if o.key == nxt else "secondary",
                               icon=":material/replay:" if g else ":material/play_arrow:")
         T.tour("list", T.LIST, FORCE)
@@ -586,7 +586,7 @@ elif view == "Work orders":
             f'<span class="cf-chip">{WORKLOADS[o.workload].label}</span><span class="cf-chip">SET {SETS[var]}</span></div>'
             f'<div class="cf-stages">{stage_html}</div></div>',
             unsafe_allow_html=True)
-        top[1].button("All missions", width="stretch", on_click=go, args=("Work orders",), kwargs=dict(wo_key=None), icon=":material/grid_view:")
+        top[1].button("All missions", width="stretch", on_click=go, args=("Missions",), kwargs=dict(wo_key=None), icon=":material/grid_view:")
         until = 24.0 if finished or stage == 0 else pauses[stage - 1]
 
         def targets_table(rows=None, so_far=False):
@@ -638,7 +638,7 @@ elif view == "Work orders":
                           help="Same problem with different numbers. There are three sets.")
                 if last:
                     st.button("Reset the plant", width="stretch", on_click=reset_plant, icon=":material/restart_alt:",
-                              help="Put every setting back to where this work order starts.")
+                              help="Put every setting back to where this mission starts.")
                 with st.expander("Hint"):
                     st.write(o.hint)
             T.tour("brief", T.BRIEF, FORCE)
@@ -718,7 +718,7 @@ elif view == "Work orders":
                 nxt = ORDERS[(ORDERS.index(WORK_ORDERS[key]) + 1) % len(ORDERS)]
                 c[1].button("New numbers", width="stretch", on_click=new_numbers, key="nn1",
                             help="Same problem with different numbers. There are three sets.")
-                c[2].button(f"Next mission: {nxt.title}", width="stretch", type="primary" if grade in "AB" else "secondary", icon=":material/arrow_forward:", on_click=go, args=("Work orders",), kwargs=dict(wo_key=nxt.key))
+                c[2].button(f"Next mission: {nxt.title}", width="stretch", type="primary" if grade in "AB" else "secondary", icon=":material/arrow_forward:", on_click=go, args=("Missions",), kwargs=dict(wo_key=nxt.key))
                 fx = None
                 if last and len(last) == len(plans):            # what changed since the previous attempt, and what it did
                     when = ["at the start"] + [f"at {int(t):02d}:{int(t % 1 * 60):02d}" for t in pauses]

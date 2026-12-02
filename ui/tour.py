@@ -22,17 +22,17 @@ HOME = [
          text="Choose a scenario, set the plant, run the day, explore what happened. Every page follows this order."),
     dict(css="iframe", title="This is the plant",
          text="Chillers in the middle, the cooling tower on the left, the servers on the right. It is playing a real simulated day. Blue means cold, yellow means warm."),
-    dict(button="Start first shift", title="Start here",
+    dict(button="Start first mission", title="Start here",
          text="Your first mission is guided. It takes two minutes and teaches the one idea behind everything else."),
     dict(button="Open the console", title="Or just explore",
          text="The console is free play. Pick any city and any plant and just experiment. There are no targets to hit."),
     dict(css='[data-testid="stButtonGroup"], [role="radiogroup"]', title="Seven views",
-         text="Work orders are the missions. Console is free play. Chiller lab is one refrigeration cycle. Compare runs two plans side by side. Proof shows how the model was checked. Build a chiller is a three-minute game for beginners. Every page has its own tour: press Take the tour.", last="Got it"),
+         text="Missions are six graded shifts. Console is free play. Chiller lab is one refrigeration cycle. Compare runs two plans side by side. Proof shows how the model was checked. Build a chiller is a three-minute game for beginners. Every page has its own tour: press Take the tour.", last="Got it"),
 ]
 
 BRIEF = [
     dict(css=".cf-job", title="Your job for this shift",
-         text="Every work order is one day at a client's site. This card says what you must achieve."),
+         text="Every mission is one day at a client's site. This card says what you must achieve."),
     dict(css=".cf-targets", title="What earns a good grade",
          text="Each target has a limit. Stay inside every limit to pass. PUE is total power divided by computer power, so lower is better."),
     dict(css=".cf-guide", title="Follow the blue card",

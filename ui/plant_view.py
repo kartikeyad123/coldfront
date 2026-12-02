@@ -85,7 +85,8 @@ _TEMPLATE = r"""
 <div id="pv">
 <style>
  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap');
- html,body{margin:0;background:transparent}
+ html,body{margin:0;background:transparent;overflow:hidden;color-scheme:dark}
+ *{scrollbar-width:thin;scrollbar-color:#2A313B transparent}
  #pv{width:100%;font-family:'Inter',sans-serif;color:#E6E8EB}
  #pv svg text{font-family:'Inter',sans-serif}
  #pv svg .num{font-family:'IBM Plex Mono',monospace}
@@ -144,7 +145,8 @@ _TEMPLATE = r"""
  #panel .kv span:first-child{color:#8A929C}
  #panel .kv span:last-child{font-family:'IBM Plex Mono',monospace;text-align:right}
  #svwrap{overflow-x:auto}
- #svwrap svg{min-width:720px}
+ #svwrap svg{min-width:720px;box-sizing:border-box;display:block;max-width:100%}
+ @media (max-width:719px){#svwrap svg{max-width:none}}
  #panel .eq{font-family:'IBM Plex Mono',monospace;font-size:12px;color:#B4BAC2;line-height:1.7}
  #panel .eqh{color:#8A929C;font-size:11px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:4px}
  #wfbox{margin-top:10px;border-top:1px solid #2A313B;padding-top:8px}

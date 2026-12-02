@@ -10,7 +10,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(4000)
         pg.screenshot(path=f"{out}/{name}.png", clip=dict(x=110, y=y, width=1220, height=h or 1700))
     shot("UI_home", 720)
-    pg.get_by_role("button", name="Start first shift").click(); shot("UI_wo1_brief", 620)
+    pg.get_by_role("button", name="Start first mission").click(); shot("UI_wo1_brief", 620)
     pg.get_by_role("button", name="Start mission").click(); shot("UI_wo1_debrief", 1500)
     pg.get_by_role("button", name="All missions").click(); shot("UI_wo_list", 640)
     pg.get_by_role("button", name="Open").nth(2).click(); pg.wait_for_timeout(2500)

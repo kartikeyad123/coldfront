@@ -16,7 +16,7 @@ with sync_playwright() as p:
     def nav(v):
         pg.get_by_role("radio", name=v, exact=True).click() if pg.get_by_role("radio", name=v, exact=True).count() else pg.get_by_text(v, exact=True).first.click()
     shot("home")
-    pg.get_by_role("button", name="Start first shift").click(); shot("wo1_brief")
+    pg.get_by_role("button", name="Start first mission").click(); shot("wo1_brief")
     pg.get_by_role("button", name="Start mission").click(); shot("wo1_debrief")
     pg.get_by_role("button", name="All missions").click(); shot("wo_list")
     pg.get_by_role("button", name="Open").nth(2).click(); shot("wo3_brief")
