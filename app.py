@@ -202,7 +202,7 @@ def P_iplv():
 
 
 # ---------------------------------------------------------------- shared pieces
-def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=False, loops=False, built=False):
+def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=False, loops=False, built=False, tips=True):
     """Four drop-down panels, one per part of the plant. Locked settings (set
     by a work order) are shown but cannot be changed."""
     locks = locks or {}
@@ -286,8 +286,8 @@ def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=Fa
         parts.append(item(f"{v['trains']} loop{'s' if v['trains'] > 1 else ''} × {v['train_pct']:.0f} %, {LIQUID_NAMES[v['loop_fluid']].lower()} outdoors",
                           ("trains", "train_pct", "loop_fluid")))
     st.markdown('<div class="cf-set"><span style="color:#A3ABB5">Set now:</span> ' + (" <br>" if vertical else " · ").join(parts) + '</div>'
-                '<div class="cf-mono" style="margin:2px 0 8px 0">These buttons are your controls. Open one, change it, '
-                'then click anywhere outside to close it.</div>', unsafe_allow_html=True)
+                + ('<div class="cf-mono" style="margin:2px 0 8px 0">These buttons are your controls. Open one, change it, '
+                   'then click anywhere outside to close it.</div>' if tips else '<div style="height:8px"></div>'), unsafe_allow_html=True)
     return v
 
 
@@ -720,6 +720,45 @@ elif view == "Missions":
                  f'font-size:25px;font-weight:600;line-height:1.25;color:#fff;margin:4px 0 6px 0">{o.question}</div>'
                  f'<span style="color:#B4BAC2">{o.purpose or o.teaches}</span>', "cf-card cf-learn")
 
+        def mission_card(rows=None, so_far=False):
+            """One card: the question, the job in a sentence, and what it takes to win."""
+            card(f'<div class="eb">YOUR MISSION · FROM {o.client.upper()}</div><div class="q">{o.question}</div><div class="b">{o.brief}</div>'
+                 + ('<div class="warn">⚠ EXPECT AN EVENT MID-SHIFT · THE DAY WILL PAUSE FOR YOU</div>' if o.events else "")
+                 + "<hr>" + targets_table(rows, so_far=so_far).replace(">OBJECTIVES<", ">TO WIN<"), "cf-mcard")
+
+        def extras(hint=True):
+            """The reading, folded away: open only what you want."""
+            cols = st.columns(4 if LOOPS else 3)
+            if hint:
+                with cols[0].expander("Hint", icon=":material/lightbulb:"):
+                    st.write(o.hint)
+            with cols[1].expander("How it is scored", icon=":material/military_tech:"):
+                st.markdown(f'<div class="cf-medals" style="margin-top:0;flex-direction:column;align-items:flex-start;gap:8px"><span>{medal("A", 28)} every objective, with room to spare</span>'
+                            f'<span>{medal("B", 28)} every objective</span><span>{medal("C", 28)} safe, but not lean</span>'
+                            f'<span>{medal("D", 28)} a safety limit crossed</span></div>', unsafe_allow_html=True)
+                st.caption("Each attempt earns a grade. Retry as often as you like.")
+            with cols[2].expander("What the words mean", icon=":material/menu_book:"):
+                st.markdown("**PUE** = total power ÷ computer power; lower is better.  \n**Server inlet** = temperature of the air (or coolant) reaching the servers.  \n"
+                            "**Compute lost** = work the GPUs skipped because they got too hot.  \n"
+                            "**Junction** = the silicon inside the GPU; it sits above its coolant by heat × thermal resistance.  \n"
+                            "**N + 1** = one more loop than the load needs, so any single loop can fail.  \n"
+                            "**Thermal resistance R** = kelvin of temperature rise per watt of heat.  \n"
+                            "**Darcy-Weisbach** = pressure lost to friction: ΔP = f (L/D) ρV²/2.")
+            if LOOPS:
+                with cols[3].expander("Borrowed from nuclear plants", icon=":material/account_tree:"):
+                    st.markdown(
+                        "A nuclear plant must keep cooling whatever breaks, so it is built from **several independent cooling loops**, "
+                        "each with its own pumps and heat exchangers, **isolation valves** that close a faulty loop automatically, "
+                        "and **more heat-rejection capacity** than it needs. This mission borrows those ideas, not the reactor.\n\n"
+                        "| | AI data center | Nuclear plant |\n|---|---|---|\n"
+                        "| Heat source | GPUs and servers | Nuclear fission |\n"
+                        "| Cooling is for | Keeping chips cool enough to run | Carrying reactor heat to the turbines, then condensing steam |\n"
+                        "| Coolant | Low: tens of °C | High: hundreds of °C, high pressure |\n"
+                        "| Chillers | Often | No |\n"
+                        "| Pumps, exchangers, towers | Yes | Yes |\n"
+                        "| If cooling fails | Overheating, downtime | A nuclear safety event |\n"
+                        "| Redundancy is | A cost decision | Required |")
+
         G = st.session_state.get("wo_guide_" + key)
         if G and G["var"] != var:
             G = None
@@ -799,11 +838,9 @@ elif view == "Missions":
         elif o.kind == "bench":                          # ---- design bench: one GPU
             b = o.bench
             done = bool(plans)
-            if not done:
-                question_card()
-            jl, jr = st.columns([2.3, 1], gap="medium")
+            jl, jr = st.columns([2.2, 1], gap="medium")
             with jr.container(key="cf_ctl"):
-                st.markdown(step("→", "Design the cooling", "Every change is solved at once. Submit when you are happy."), unsafe_allow_html=True)
+                st.markdown('<div class="cf-panel-h">YOUR DESIGN · SOLVED LIVE</div>', unsafe_allow_html=True)
                 d0 = dict(o.start, **(last[0] if last else {}))
                 if done:
                     d0 = dict(plans[0])
@@ -844,8 +881,6 @@ elif view == "Missions":
                     st.button("Submit design", type="primary", width="stretch", on_click=lambda: plans.append(dict(v)), icon=":material/check:")
                     st.button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
                               help="Same problem with different numbers. There are three sets.")
-                    with st.expander("Hint"):
-                        st.write(o.hint)
                 else:
                     st.button("Try again", type="primary" if grade in "CD" else "secondary", width="stretch", on_click=again_b, icon=":material/replay:")
                     st.button("New numbers", width="stretch", on_click=new_numbers, key="nn1", icon=":material/casino:")
@@ -861,9 +896,9 @@ elif view == "Missions":
                          + (f'<div style="margin-top:10px"><span class="cf-mono">THE ANSWER</span><br>{o.answer}</div>' if grade in "AB" else ""), "cf-card cf-gradecard")
                     if st.session_state.get("wo_gave_up_" + key):
                         card("<b>This is the reference answer you just built step by step.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one alone.", "cf-note")
+                    card(targets_table(rows), "cf-card cf-targets")
                 else:
-                    card(f'<span class="from"><i></i>INCOMING · {o.client.upper()}</span><div class="cf-brief">{o.brief}</div>', "cf-card cf-job cf-tx")
-                card(targets_table(rows, so_far=not done), "cf-card cf-targets")
+                    mission_card(rows, so_far=True)
                 d = res["design"]
                 card('<div class="cf-mono" style="margin-bottom:6px">WHERE THE TEMPERATURE RISES · FROM THE '
                      + ("COOLANT" if d["liquid"] else "AIR") + ' TO THE SILICON</div>' + BV.staircase(d, b["T_max"]), "cf-card")
@@ -875,12 +910,7 @@ elif view == "Missions":
                 elif done:
                     card(f"<b>Hint.</b> {o.hint}", "cf-learn")
                     st.button("Walk me through the answer, step by step", icon=":material/school:", on_click=give_up_b, key="pggive")
-                with st.expander("What do these words mean?"):
-                    st.markdown("**Thermal resistance R** = kelvin of temperature rise per watt of heat. Resistances in a row add up.  \n"
-                                "**Fourier's law** = heat conducted through a layer: R = thickness ÷ (conductivity × area).  \n"
-                                "**Reynolds number** = whether the flow is smooth (laminar) or mixing (turbulent).  \n"
-                                "**Darcy-Weisbach** = pressure lost to friction: ΔP = f (L/D) ρV²/2.  \n"
-                                "**Vapor chamber** = a flat sealed plate where liquid boils and condenses, spreading heat far better than solid copper.")
+            extras(hint=not done)
             if done:
                 attempt = (var, tries)
                 if st.session_state.get("wo_pop_" + key) != attempt and not st.session_state.get("wo_gave_up_" + key):
@@ -888,53 +918,23 @@ elif view == "Missions":
                     FX.fire(dict(A="gold", B="win", C="meh", D="fail")[grade], f"{key}-{var}-{tries}-r", SND)
                     result_popup(o, grade, rows, None, again_b, give_up_b)
         elif stage == 0:                                 # ---- briefing
-            question_card()
-            jl, jr = st.columns([2.3, 1], gap="medium")
+            jl, jr = st.columns([2.2, 1], gap="medium")
             with jl:
-                card(f'<div style="display:flex;gap:18px;align-items:flex-start">'
-                     f'<div><span class="from"><i></i>INCOMING · {o.client.upper()}</span><div class="cf-brief">{o.brief}</div></div></div>'
-                     f'<div class="cf-medals"><span>{medal("A", 30)} every objective, with room to spare</span><span>{medal("B", 30)} every objective</span>'
-                     f'<span>{medal("C", 30)} safe, but not lean</span><span>{medal("D", 30)} a safety limit crossed</span></div>'
-                     f'<div class="cf-mono" style="margin-top:8px">Each attempt earns a grade. Retry as often as you like.</div>', "cf-card cf-job cf-tx")
-                if o.events:
-                    card("<b>Heads up:</b> something will happen mid-shift. The day pauses so you can change the plant and resume.", "cf-note")
-                card(targets_table(), "cf-card cf-targets")
-                if LOOPS:
-                    with st.expander("Borrowed from nuclear power plants: the idea and a comparison"):
-                        st.markdown(
-                            "A nuclear plant must keep cooling whatever breaks, so it is built from **several independent cooling loops**, "
-                            "each with its own pumps and heat exchangers, **isolation valves** that close a faulty loop automatically, "
-                            "and **more heat-rejection capacity** than it needs. This mission borrows those ideas, not the reactor.\n\n"
-                            "| | AI data center | Nuclear power plant |\n|---|---|---|\n"
-                            "| Heat source | GPUs and servers | Nuclear fission |\n"
-                            "| Purpose of the cooling | Keep chips cool enough to run | Carry reactor heat to the turbines, then condense the steam |\n"
-                            "| Coolant temperature | Low: tens of °C | High: hundreds of °C, at high pressure |\n"
-                            "| Chillers | Often | No |\n"
-                            "| Pumps, heat exchangers, cooling towers | Yes | Yes |\n"
-                            "| If cooling fails | Overheating and downtime | A nuclear safety event |\n"
-                            "| So redundancy is | A cost decision | Required |")
-                with st.expander("What do these words mean?"):
-                    st.markdown("**PUE** = total power ÷ computer power; lower is better.  \n**Server inlet** = temperature of the air (or coolant) reaching the servers.  \n"
-                                "**Compute lost** = work the GPUs skipped because they got too hot.  \n"
-                                "**Junction** = the silicon inside the GPU; it sits above its coolant by heat × thermal resistance.  \n"
-                                "**N + 1** = one more loop than the load needs, so any single loop can fail.")
-                guide(2 if ("wo_prev_" + key) in st.session_state else 0)
+                mission_card()
             with jr.container(key="cf_ctl"):
-                st.markdown(step("→", "Set the plant, then start", "Open a control, change it, click outside to close."), unsafe_allow_html=True)
-                v = settings_toolbar(f"wo{key}{var}t{tries}s0", o.locks, dict(o.start, **last[0]) if last else o.start, o.limits, vertical=True, loops=LOOPS)
-                if last:
-                    st.caption("These are the settings from your last attempt.")
-                fixed = [LOCK_NAMES[k] for k in o.locks if k in LOCK_NAMES]
-                if fixed:
-                    st.caption("Fixed in this mission: " + ", ".join(fixed) + ".")
+                st.markdown('<div class="cf-panel-h">YOUR CONTROLS</div>', unsafe_allow_html=True)
+                v = settings_toolbar(f"wo{key}{var}t{tries}s0", o.locks, dict(o.start, **last[0]) if last else o.start, o.limits, vertical=True,
+                                     loops=LOOPS, tips=False)
                 st.button("Start mission", type="primary", width="stretch", on_click=lambda: plans.append(v), icon=":material/play_arrow:")
-                st.button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
-                          help="Same problem with different numbers. There are three sets.")
-                if last:
-                    st.button("Reset the plant", width="stretch", on_click=reset_plant, icon=":material/restart_alt:",
-                              help="Put every setting back to where this mission starts.")
-                with st.expander("Hint"):
-                    st.write(o.hint)
+                fixed = [LOCK_NAMES[k] for k in o.locks if k in LOCK_NAMES]
+                st.caption(("Your last attempt's settings are loaded. " if last else "")
+                           + ("Fixed in this mission: " + ", ".join(fixed) + "." if fixed else ""))
+                b2 = st.columns(2)
+                b2[0].button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
+                             help="Same problem with different numbers. There are three sets.")
+                b2[1].button("Reset", width="stretch", on_click=reset_plant, icon=":material/restart_alt:", disabled=not last,
+                             help="Put every setting back to where this mission starts.")
+            extras()
             T.tour("brief", T.BRIEF, FORCE)
         else:
             day = run_wo(key, var, tuple(freeze(p) for p in plans), until)

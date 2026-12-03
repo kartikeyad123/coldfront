@@ -111,6 +111,15 @@ div[data-testid="stPopover"] button, .stButton button { border:1px solid #2A313B
 .cf-ladder { display:flex; gap:10px; align-items:flex-end; }
 .cf-table { width:100%; border-collapse:collapse; font-size:14.5px; } .cf-table th { text-align:left; font-family:'IBM Plex Mono',monospace; font-size:11.5px; letter-spacing:1.5px; color:#8A929C; padding:6px 8px; border-bottom:1px solid #2A313B; font-weight:400; }
 .cf-table td { padding:7px 8px; border-bottom:1px solid #20262E; color:#D5D9DE; } .cf-table tr.sel td { background:#18202A; color:#fff; } .cf-table td.n { font-family:'IBM Plex Mono',monospace; }
+.cf-mcard { border:1px solid #2A313B; border-left:3px solid #6FA8DC; border-radius:8px; padding:22px 26px 20px; margin:0 0 14px 0;
+  background:linear-gradient(135deg,#171D26 0%,#11151B 70%); animation:cfin .35s ease-out; }
+.cf-mcard .eb { font-family:'IBM Plex Mono',monospace; font-size:12px; letter-spacing:3px; color:#6FA8DC; }
+.cf-mcard .q { font-family:'Source Serif 4',Georgia,serif; font-size:31px; font-weight:600; line-height:1.2; color:#fff; margin:6px 0 10px 0; }
+.cf-mcard .b { font-size:16.5px; line-height:1.5; color:#B4BAC2; max-width:920px; }
+.cf-mcard .warn { display:inline-block; margin-top:12px; font-family:'IBM Plex Mono',monospace; font-size:11.5px; letter-spacing:1.5px; color:#D9A441; border:1px solid #6b5420; border-radius:3px; padding:3px 9px; }
+.cf-mcard hr { border:0; border-top:1px solid #2A313B; margin:18px 0 14px 0; }
+.cf-panel-h { font-family:'IBM Plex Mono',monospace; font-size:12px; letter-spacing:3px; color:#8A929C; margin:2px 0 10px 0; }
+.st-key-cf_ctl { border:1px solid #2A313B; border-radius:8px; padding:18px 18px 14px; background:#11151B; }
 /* drawings size themselves; the Streamlit wrappers follow them (never set heights on wrappers from script: React reuses those nodes) */
 div[data-testid="stElementContainer"]:not([height="0px"]):has(> iframe) { height:auto !important; flex:0 0 auto !important; }
 </style>

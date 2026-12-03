@@ -31,12 +31,10 @@ HOME = [
 ]
 
 BRIEF = [
-    dict(css=".cf-job", title="Your job for this shift",
+    dict(css=".cf-mcard .q", title="The question",
          text="Every mission is one day at a client's site. This card says what you must achieve."),
-    dict(css=".cf-targets", title="What earns a good grade",
+    dict(css=".cf-mcard .cf-objs", title="What earns a good grade",
          text="Each target has a limit. Stay inside every limit to pass. PUE is total power divided by computer power, so lower is better."),
-    dict(css=".cf-guide", title="Follow the blue card",
-         text="On this first mission a blue guide card always tells you the next step."),
     dict(css=".st-key-cf_ctl", title="These four buttons are your controls",
          text="Each one opens a panel for part of the plant: water temperature, chillers, tower or dry cooler, storage tank. For now, leave them as they are."),
     dict(button="Start mission", title="Run the day",
