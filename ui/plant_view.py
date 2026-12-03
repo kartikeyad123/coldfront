@@ -96,7 +96,8 @@ _TEMPLATE = r"""
  #pv [data-part]{transition:opacity .25s}
  #pv .dev .frame{transition:stroke .2s}
  #pv .dev:hover .frame{stroke-width:2}
- #pv .dev.sel .frame{stroke-width:2.2}
+ #pv .dev.sel .frame{stroke-width:2.8;stroke:#6FA8DC}
+ #pv .dev.sel{filter:drop-shadow(0 0 7px rgba(111,168,220,.75))}
  #pv .glow{animation:glow 1.1s ease-in-out infinite alternate}
  #pv .flash{animation:flash .9s ease-out 1}
  @keyframes glow{from{filter:drop-shadow(0 0 1px #E6E8EB)}to{filter:drop-shadow(0 0 9px #E6E8EB)}}
@@ -179,9 +180,9 @@ _TEMPLATE = r"""
 
  <!-- pipes, each drawn in its flow direction -->
  <g id="pipes"></g>
- <text id="lab_sup" x="660" y="204" class="pl">cold supply</text>
- <text id="lab_ret" x="424" y="470" class="pl">warm return</text>
- <text id="lab_heat" x="850" y="468" text-anchor="end" class="pl" fill="#D9A441">--</text>
+ <text id="lab_sup" data-part="p_sup" x="660" y="204" class="pl">cold supply</text>
+ <text id="lab_ret" data-part="p_ret" x="424" y="470" class="pl">warm return</text>
+ <text id="lab_heat" data-part="p_ret" x="850" y="468" text-anchor="end" class="pl" fill="#D9A441">--</text>
 
  <!-- heat rejection -->
  <g class="dev" data-dev="tower" data-part="tower">
@@ -430,7 +431,10 @@ function activeSet(){
 function applyFocus(){
   const a=activeSet(), now=performance.now();
   document.querySelectorAll("#pv [data-part]").forEach(e=>{ const id=e.dataset.part;
-    e.style.opacity = !a ? 1 : ((a.pipes.includes(id)||a.devs.includes(id)) ? 1 : 0.13); });
+    // three levels when exploring: the part you clicked is full strength, what it connects to is softer, the rest fades right out
+    const picked = mode==="all" && explore && (selPipe ? id===selPipe : id===sel);
+    e.style.opacity = !a ? 1 : (picked || (mode!=="all" && (a.pipes.includes(id)||a.devs.includes(id))) ? 1
+                      : a.pipes.includes(id) ? (selPipe ? 0.5 : 1) : a.devs.includes(id) ? 0.5 : 0.08); });
   for(const id in PIPES){ const on = a && a.pipes.includes(id); PIPES[id].el.setAttribute("stroke-width", PIPES[id].w + (on?2:0)); }
   const box=$("conn");
   if(!a){ box.style.display="none"; }
