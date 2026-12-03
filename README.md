@@ -18,7 +18,7 @@ streamlit run app.py
 
 | View | What it does |
 |---|---|
-| Missions | Six shifts with fixed event timelines. The day pauses at each event so you can react. Grades A to D from margins. |
+| Missions | Eight questions, each with targets and a grade A to D from margins. Six are 24-hour shifts that pause at events; one is about independent cooling loops; one is a design bench for cooling a 500 W GPU. |
 | Console | Free play in four numbered steps: choose the scenario, set the plant, watch the day, explore the results. After every change a strip says what you changed and which equipment felt it. "Ask the plant" answers questions typed in your own words (keyword matching on the run's numbers, not an AI). |
 | Chiller lab | One refrigeration cycle: refrigerant, temperatures, efficiency, P-h and T-s diagrams. |
 | Compare | Two plans on the same day, with a table of differences. |

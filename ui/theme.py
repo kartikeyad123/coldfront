@@ -106,6 +106,11 @@ div[data-testid="stPopover"] button, .stButton button { border:1px solid #2A313B
 .cf-outcome .big { font-family:'Source Serif 4',Georgia,serif; font-size:30px; font-weight:600; line-height:1.15; color:#E6E8EB; }
 .cf-rankup { display:inline-block; margin-top:8px; font-family:'IBM Plex Mono',monospace; font-size:12.5px; letter-spacing:2px; color:#0E1116; background:#D9A441; padding:3px 10px; border-radius:3px; animation:cfpop .8s .3s both; }
 .cf-event svg .p, .cf-event { animation:none; } .cf-event .eyebrow { animation:cfblink 1.2s infinite; }
+@keyframes cfdash { to { stroke-dashoffset:-14 } }
+.cf-flowline { stroke-dasharray:7 7; animation:cfdash .9s linear infinite; }
+.cf-ladder { display:flex; gap:10px; align-items:flex-end; }
+.cf-table { width:100%; border-collapse:collapse; font-size:14.5px; } .cf-table th { text-align:left; font-family:'IBM Plex Mono',monospace; font-size:11.5px; letter-spacing:1.5px; color:#8A929C; padding:6px 8px; border-bottom:1px solid #2A313B; font-weight:400; }
+.cf-table td { padding:7px 8px; border-bottom:1px solid #20262E; color:#D5D9DE; } .cf-table tr.sel td { background:#18202A; color:#fff; } .cf-table td.n { font-family:'IBM Plex Mono',monospace; }
 /* drawings size themselves; the Streamlit wrappers follow them (never set heights on wrappers from script: React reuses those nodes) */
 div[data-testid="stElementContainer"]:not([height="0px"]):has(> iframe) { height:auto !important; flex:0 0 auto !important; }
 </style>

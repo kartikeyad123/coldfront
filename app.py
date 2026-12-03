@@ -45,6 +45,12 @@ from ui import tour as T
 from ui import explain, ask, fx as FX
 from ui import plant_view as _pv, kids_view as _kv
 from ui.art import ART, alert
+from ui.loops_view import loops_html
+from ui.draw_charts import draw_html
+from ui import bench_view as BV
+from coldfront.contracts import run_bench, BENCH_START
+from coldfront.chip import METHODS as CHIP_METHODS
+from coldfront.hydraulics import LIQUID_NAMES, freezing_point_C, glycol_penalty
 
 st.set_page_config(page_title="COLDFRONT", page_icon="❄", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(CSS, unsafe_allow_html=True)
@@ -71,6 +77,12 @@ ART = {
                     f'<rect x="78" y="26" width="44" height="52" rx="3" fill="none" stroke="#E06A50" stroke-width="1.6" stroke-dasharray="5 4"/><path fill="none" stroke="#E06A50" stroke-width="1.8" stroke-linecap="round" d="M90 42 l20 20 M110 42 l-20 20"/>',
     "price_spike": f'<path {_L} d="M14 10 V78 H130"/><path fill="none" stroke="#D9A441" stroke-width="2" stroke-linejoin="round" d="M14 62 H40 V54 H76 V18 H104 V56 H130"/>',
     "not_a_drop": f'<path fill="none" stroke="#6FA8DC" stroke-width="1.8" stroke-linejoin="round" d="M70 10 C56 32 46 44 46 56 a24 24 0 0 0 48 0 C94 44 84 32 70 10 Z"/><path fill="none" stroke="#D97B3F" stroke-width="2.2" stroke-linecap="round" d="M34 78 L106 16"/>',
+    "triple_loop": f'<path {_L} d="M12 45 H34"/><path fill="none" stroke="#6FA8DC" stroke-width="1.8" stroke-linecap="round" d="M34 45 C48 45 48 18 62 18 H122 M34 45 H122"/>'
+                   f'<path fill="none" stroke="#E06A50" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 5" d="M34 45 C48 45 48 72 62 72 H122"/>'
+                   f'<circle cx="84" cy="18" r="6" {_L}/><circle cx="84" cy="45" r="6" {_L}/><path fill="none" stroke="#E06A50" stroke-width="1.8" d="M79 67 l10 10 M89 67 l-10 10"/>',
+    "gpu500": f'<rect x="38" y="30" width="64" height="44" rx="4" {_L}/><rect x="54" y="42" width="32" height="20" rx="2" fill="none" stroke="#D9A441" stroke-width="1.8"/>'
+              f'<path {_L} d="M46 30 v-8 M58 30 v-8 M70 30 v-8 M82 30 v-8 M94 30 v-8 M46 74 v8 M58 74 v8 M70 74 v8 M82 74 v8 M94 74 v8"/>'
+              f'<path fill="none" stroke="#6FA8DC" stroke-width="1.8" stroke-linecap="round" d="M10 46 H38 M102 58 H130"/>',
     "blackwell": f'<rect x="42" y="8" width="56" height="74" rx="3" {_L}/><path {_L} d="M50 22 h40 M50 36 h40 M50 50 h40 M50 64 h40"/>'
                  f'<path fill="none" stroke="#6FA8DC" stroke-width="1.8" stroke-linecap="round" d="M14 30 H42 M14 58 H42 M98 30 H126 M98 58 H126"/>',
 }
@@ -80,11 +92,13 @@ BLURB = dict(
     chiller_down="A chiller trips half an hour before a 4.5 MW training run. Get through the night.",
     price_spike="Evening prices are about to triple. You have an empty storage tank and a cooling bill to hold.",
     not_a_drop="A 43 °C day with a water permit of zero. Dry coolers only. Hold the PUE anyway.",
-    blackwell="Liquid-cooled GPU racks, and two chillers about to fail at the hottest hour.")
+    blackwell="Cold plates on every GPU and a warm-water loop. Two chillers are about to fail at the hottest hour.",
+    triple_loop="Build the plant the way nuclear stations do: independent loops. One of them will fail today.",
+    gpu500="One GPU, 500 W, a 2U server. Compare air, vapor chamber, heat pipes and liquid, then design the winner.")
 _T = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests", "test_physics.py")).read()
 N_TESTS = _T.count("def test_") + sum(m.count(",") for m in re.findall(r"parametrize\([^\[]*\[([^\]]*)\]", _T))
 LOCK_NAMES = dict(rejection="heat rejection", rack_cooling="rack cooling", tank="tank installed", tank_MWh="tank size",
-                  tank_rate_MW="tank rate", T_chws_C="water temperature", dT_chw="water temperature rise")
+                  tank_rate_MW="tank rate", T_chws_C="water temperature", dT_chw="water temperature rise", coolant="coolant")
 VERDICT = {"A": "Excellent shift. Every target met, with room to spare.", "B": "Solid shift. Every target met.",
            "C": "Safe, but wasteful. The efficiency target was missed.", "D": "A safety limit was crossed. Try another setup."}
 
@@ -157,7 +171,7 @@ def P_iplv():
 
 
 # ---------------------------------------------------------------- shared pieces
-def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=False):
+def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=False, loops=False, built=False):
     """Four drop-down panels, one per part of the plant. Locked settings (set
     by a work order) are shown but cannot be changed."""
     locks = locks or {}
@@ -166,7 +180,23 @@ def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=Fa
     d.update(defaults or {})
     d.update(locks)
     v = dict(defaults or {})
-    c = [st.container() for _ in range(4)] if vertical else st.columns(4)
+    c = [st.container() for _ in range(5 if loops else 4)] if vertical else st.columns(5 if loops else 4)
+    if loops:
+        with c[4].popover("Cooling loops", width="stretch", icon=":material/account_tree:"):
+            if built:
+                st.caption("Hardware is fixed once the shift has started.")
+            v["trains"] = st.radio("Independent loops", [1, 2, 3], [1, 2, 3].index(int(d["trains"])), horizontal=True,
+                                   key=prefix + "tr", disabled=built)
+            v["train_pct"] = st.slider("Size of each loop [% of the design heat]", 25.0, 100.0, float(d["train_pct"]), 5.0,
+                                       key=prefix + "tp", format="%.0f", disabled=built)
+            st.markdown(f'<div class="cf-mono">Installed: {v["trains"]} × {v["train_pct"]:.0f} % = {v["trains"] * v["train_pct"]:.0f} % · '
+                        f'with one loop out: {max(0, v["trains"] - 1) * v["train_pct"]:.0f} %</div>', unsafe_allow_html=True)
+            v["loop_fluid"] = st.radio("Liquid in the outdoor loop", ["water", "glycol"], ["water", "glycol"].index(d["loop_fluid"]),
+                                       format_func=lambda k: f"{LIQUID_NAMES[k]} (freezes at {freezing_point_C(k):.0f} °C)",
+                                       key=prefix + "lf", disabled=built)
+            st.caption(f"Each loop has its own pump, heat exchanger and cooler, so one failure stops only that loop. "
+                       f"Glycol does not freeze outdoors, but it is thicker and holds less heat: about "
+                       f"{100 * (glycol_penalty()[2] - 1):.0f} % more pump power for the same heat (Darcy-Weisbach).")
     with c[0].popover("Chilled water", width="stretch", icon=":material/water_drop:"):
         v["rack_cooling"] = st.radio("Cooling at the racks", ["air", "liquid"], ["air", "liquid"].index(d["rack_cooling"]),
                                      format_func=lambda k: "Air: coils and fans, limit 27 °C inlet" if k == "air"
@@ -221,8 +251,11 @@ def settings_toolbar(prefix, locks=None, defaults=None, limits=None, vertical=Fa
              item(("cooling tower" if v["rejection"] == "tower" else "dry cooler") + (", free cooling on" if v["free_cooling"] else ", free cooling off"), ("rejection", "free_cooling")),
              item(f"tank {v['tank_MWh']:g} MWh" if v["tank"] else "no tank", ("tank", "tank_MWh", "tank_rate_MW", "price_charge", "price_discharge")),
              item("liquid-cooled racks" if v["rack_cooling"] == "liquid" else "air-cooled racks", ("rack_cooling",))]
+    if loops:
+        parts.append(item(f"{v['trains']} loop{'s' if v['trains'] > 1 else ''} × {v['train_pct']:.0f} %, {LIQUID_NAMES[v['loop_fluid']].lower()} outdoors",
+                          ("trains", "train_pct", "loop_fluid")))
     st.markdown('<div class="cf-set"><span style="color:#A3ABB5">Set now:</span> ' + (" <br>" if vertical else " · ").join(parts) + '</div>'
-                '<div class="cf-mono" style="margin:2px 0 8px 0">These four buttons are your controls. Open one, change it, '
+                '<div class="cf-mono" style="margin:2px 0 8px 0">These buttons are your controls. Open one, change it, '
                 'then click anywhere outside to close it.</div>', unsafe_allow_html=True)
     return v
 
@@ -327,9 +360,9 @@ def _ask_box(day, key):
 
 
 MEDAL = {"A": "#D9A441", "B": "#B8C0CC", "C": "#B07A4A", "D": "#4A525E", None: "#2A313B"}
-DIFF = dict(first_shift=1, heatwave=2, chiller_down=2, price_spike=2, not_a_drop=3, blackwell=2)
+DIFF = dict(first_shift=1, heatwave=2, chiller_down=2, price_spike=2, not_a_drop=3, blackwell=2, triple_loop=3, gpu500=2)
 THREAT = dict(first_shift="WASTED POWER", heatwave="HEAT + WATER LIMIT", chiller_down="EQUIPMENT FAILURE", price_spike="PRICE SPIKE",
-              not_a_drop="NO WATER", blackwell="NEW HARDWARE")
+              not_a_drop="NO WATER", blackwell="DIRECT TO CHIP", triple_loop="SINGLE POINT OF FAILURE", gpu500="500 W ON ONE CHIP")
 
 
 def medal(g, size=40):
@@ -358,7 +391,8 @@ def rank_of(grades):
     gold = sum(1 for g in grades.values() if g == "A")
     if gold == len(ORDERS):
         return "Chief engineer", cleared, gold
-    return ["Trainee", "Operator", "Operator", "Shift lead", "Shift lead", "Plant engineer", "Plant engineer"][cleared], cleared, gold
+    return ["Trainee", "Operator", "Operator", "Shift lead", "Shift lead", "Plant engineer", "Plant engineer", "Senior engineer",
+            "Senior engineer"][min(cleared, 8)], cleared, gold
 
 
 HEAD = {"A": "You scored an A!", "B": "You scored a B. It works.", "C": "You scored a C. Nearly.", "D": "You scored a D. Don't worry, try again."}
@@ -373,12 +407,17 @@ SAY = dict(T_chws_C=lambda v: f"set the water supply temperature to <b>{v:g} °C
            rejection=lambda v: "switch heat rejection to the <b>" + ("dry cooler" if v == "dry" else "cooling tower") + "</b>",
            tank=lambda v: "turn the <b>storage tank on</b>", tank_MWh=lambda v: f"tank capacity <b>{v:g} MWh</b>",
            tank_rate_MW=lambda v: f"tank rate <b>{v:g} MW</b>", price_charge=lambda v: f"charge when the price is at or below <b>${v:g}</b>",
-           price_discharge=lambda v: f"discharge at or above <b>${v:g}</b>")
+           price_discharge=lambda v: f"discharge at or above <b>${v:g}</b>",
+           trains=lambda v: f"build <b>{v} independent loops</b>", train_pct=lambda v: f"size each loop for <b>{v:g} %</b> of the design heat",
+           loop_fluid=lambda v: "fill the outdoor loop with <b>" + LIQUID_NAMES[v].lower() + "</b>",
+           method=lambda v: f"choose <b>{CHIP_METHODS[v]}</b>", flow_lpm=lambda v: f"set the coolant flow to <b>{v:g} L/min</b>",
+           T_supply_C=lambda v: f"set the coolant supply to <b>{v:g} °C</b>", coolant=lambda v: f"coolant <b>{LIQUID_NAMES[v].lower()}</b>",
+           airflow_m3h=lambda v: f"airflow <b>{v:g} m³/h</b>")
 
 
 def answer_html(o):
     """The reference answer of a work order, step by step, with the reason."""
-    when = ["Before you start"] + [f"At the {int(t):02d}:{int(t % 1 * 60):02d} pause" for t in o.pauses]
+    when = (["Your design"] if o.kind == "bench" else ["Before you start"]) + [f"At the {int(t):02d}:{int(t % 1 * 60):02d} pause" for t in o.pauses]
     steps = list(o.solution) + [{}] * (len(when) - len(o.solution))
     li = "".join(f"<li><b>{w}:</b> " + (", ".join(SAY[k](v) for k, v in st_.items()) if st_ else "change nothing") + ".</li>"
                  for w, st_ in zip(when, steps))
@@ -386,24 +425,30 @@ def answer_html(o):
             f"<b>Why.</b> {o.lesson}")
 
 
-def result_popup(o, grade, rows, fx, retry, give_up, rankup=None):
-    st.dialog(OUTCOME[grade][0].title(), width="large")(_result_popup)(o, grade, rows, fx, retry, give_up, rankup)
+def result_popup(o, grade, rows, fx, retry, give_up, rankup=None, day=None):
+    st.dialog(OUTCOME[grade][0].title(), width="large")(_result_popup)(o, grade, rows, fx, retry, give_up, rankup, day)
 
 
-def _result_popup(o, grade, rows, fx, retry, give_up, rankup):
+def _result_popup(o, grade, rows, fx, retry, give_up, rankup, day=None):
     """The moment the grade lands: what you got, why, and what to try next."""
     missed = [r for r in rows if not r["met"]]
     names = " ".join(r["target"].lower() for r in missed)
     if grade in "AB":
         kind, eyebrow, colr, title = "ok", f"GRADE {grade}", "#8FB39A", HEAD[grade]
-    elif any(w in names for w in ("inlet", "above", "compute", "coolant")):
-        kind, eyebrow, colr, title = "hot", f"⚠ WARNING · GRADE {grade}", "#E5574B", ("Coolant too hot" if "coolant" in names else "Data hall overheated")
+    elif "freez" in names:
+        kind, eyebrow, colr, title = "water", f"⚠ WARNING · GRADE {grade}", "#E5574B", "The outdoor loop froze"
+    elif "height" in names:
+        kind, eyebrow, colr, title = "trip", f"⚠ WARNING · GRADE {grade}", "#E5574B", "It does not fit in the server"
+    elif any(w in names for w in ("inlet", "above", "compute", "coolant", "junction")):
+        kind, eyebrow, colr, title = "hot", f"⚠ WARNING · GRADE {grade}", "#E5574B", ("GPU too hot" if "junction" in names else "Coolant too hot" if "coolant" in names else "Data hall overheated")
     elif "water" in names:
         kind, eyebrow, colr, title = "water", f"⚠ WARNING · GRADE {grade}", "#E5574B", "Water permit broken"
     else:
         kind, eyebrow, colr, title = "cost", f"GRADE {grade}", "#D9A441", "Safe, but wasteful"
     sub = VERDICT[grade] if grade in "AB" else ("Don't worry. Read the hint and try again." if grade == "D" else "The servers were fine. The plant used more than it needed to.")
     st.markdown(outcome_html(grade, rankup), unsafe_allow_html=True)
+    card(f'<span class="cf-mono">THE QUESTION</span><br><b>{o.question}</b>'
+         + (f'<br><span class="cf-mono" style="display:inline-block;margin-top:8px">THE ANSWER</span><br>{o.answer}' if grade in "AB" else ""), "cf-card")
     if grade in "CD":
         st.markdown(alert(kind, eyebrow.replace(f" · GRADE {grade}", "").replace(f"GRADE {grade}", "REVIEW"), title, sub, colr), unsafe_allow_html=True)
     eff = [r for r in rows if r["kind"] != "safety"]
@@ -425,6 +470,8 @@ def _result_popup(o, grade, rows, fx, retry, give_up, rankup):
     if fx:
         chips = " ".join(f"<br>· <b>{x['label']}:</b> {x['text']}" for x in fx["items"][:3])
         card(f"<b>What your change did.</b> {fx['head']}{chips}", "cf-card")
+    if day is not None and st.toggle("See the graphs draw", key="popgraphs", help="Temperature, heat, power and cost, drawn from midnight to midnight."):
+        st.iframe(draw_html(day), height=560)
     c = st.columns(2)
     if c[0].button("See the details", width="stretch", type="primary" if grade in "AB" else "secondary", icon=":material/visibility:"):
         st.rerun()
@@ -441,6 +488,9 @@ def day_dashboard(day, key, anim=None, start="hot", fx=None, plant=True):
         st.iframe(plant_html(day, start=start, fx=fx), height=PLANT_H)
     ask_box(day, key)
     H("The day in numbers")
+    if st.toggle("Watch the graphs draw themselves", key=key + "draw",
+                 help="The same day, drawn line by line from midnight to midnight. Move the mouse over a graph to read any point."):
+        st.iframe(draw_html(day), height=560)
     scorecard(day.metrics, day.settings)
     a, b = st.columns(2)
     a.plotly_chart(charts.temperature_chart(day), width="stretch", key=key + "t")
@@ -514,7 +564,7 @@ if view == "Home":
     m[2].markdown(fact(f"{lost:.1f} % lost", "of a day's computing when one chiller fails during a night training run"), unsafe_allow_html=True)
     st.markdown('<div class="cf-mono">PUE = total power ÷ computer power. 1.00 would be perfect; lower is better.</div>', unsafe_allow_html=True)
     H("Where to go")
-    card("<b>Missions</b> are six shifts with targets and a grade; the shift pauses when something happens so you can react.<br>"
+    card("<b>Missions</b> are eight questions with targets and a grade; the shift pauses when something happens so you can react.<br>"
          "<b>Console</b> is free play, and has <b>Ask the plant</b>: type a question in your own words.<br>"
          "<b>Chiller lab</b> is one refrigeration cycle on its own. <b>Compare</b> runs two plans side by side. "
          "<b>Proof</b> shows how the model was checked.<br>"
@@ -531,10 +581,11 @@ elif view == "Missions":
         rank, cleared, gold = rank_of(G)
         nxt = next((o.key for o in ORDERS if G.get(o.key) not in ("A", "B")), None)
         card(f'<div><span class="cf-mono">YOUR RANK</span><div class="r">{rank}</div></div>'
-             f'<div style="flex:1"><div class="cf-mono" style="margin-bottom:7px">{cleared} OF {len(ORDERS)} SHIFTS CLEARED · {gold} GOLD</div>'
+             f'<div style="flex:1"><div class="cf-mono" style="margin-bottom:7px">{cleared} OF {len(ORDERS)} MISSIONS CLEARED · {gold} GOLD</div>'
              f'<div class="bar"><i style="width:{100 * cleared / len(ORDERS):.0f}%"></i></div></div>'
              f'<div class="slots">{"".join(medal(G.get(o.key), 38) for o in ORDERS)}</div>', "cf-rank")
-        st.caption("Six shifts, six different problems. Clear a shift to earn its medal. All are open; this is the suggested order.")
+        st.caption(f"{len(ORDERS)} missions, each one question about keeping an AI data center cool. Clear a mission to earn its medal. "
+                   "All are open; this is the suggested order.")
         for i in range(0, len(ORDERS), 3):
             cols = st.columns(3)
             for colm, o in zip(cols, ORDERS[i:i + 3]):
@@ -547,6 +598,7 @@ elif view == "Missions":
                          f'<div style="margin:8px 0 10px 0"><span class="tag">{THREAT[o.key]}</span>'
                          f'<span class="tag"><span class="pip">{"●" * DIFF[o.key]}</span><span style="letter-spacing:3px;color:#3A4350">{"●" * (3 - DIFF[o.key])}</span></span>'
                          f'{"" if g else "<span class=\"tag new\">NEW</span>"}</div>'
+                         f'<div style="color:#E6E8EB;font-weight:600;margin-bottom:4px;padding-right:{50 if g else 0}px">{o.question}</div>'
                          f'<div style="color:#B4BAC2;padding-right:{50 if g else 0}px">{BLURB[o.key]}</div>'
                          f'<div class="med">{medal(g, 46) if g else ""}</div></div>')
                     st.button("Replay" if g else "Play", key="open" + o.key, width="stretch", on_click=go, args=("Missions",),
@@ -582,8 +634,10 @@ elif view == "Missions":
         top[0].markdown(
             f'<div class="cf-hero"><svg viewBox="0 0 140 90" width="96" style="flex:none">{ART[o.key]}</svg>'
             f'<div><div class="no">MISSION {o.number} · {THREAT[o.key]}</div><div class="ti">{o.title}</div>'
-            f'<span class="cf-chip">{o.client}</span><span class="cf-chip">{CLIMATES[o.climate].label}</span>'
-            f'<span class="cf-chip">{WORKLOADS[o.workload].label}</span><span class="cf-chip">SET {SETS[var]}</span></div>'
+            f'<span class="cf-chip">{o.client}</span>'
+            + ('<span class="cf-chip">One GPU · 500 W · 2U server</span>' if o.kind == "bench" else
+               f'<span class="cf-chip">{CLIMATES[o.climate].label}</span><span class="cf-chip">{WORKLOADS[o.workload].label}</span>')
+            + f'<span class="cf-chip">SET {SETS[var]}</span></div>'
             f'<div class="cf-stages">{stage_html}</div></div>',
             unsafe_allow_html=True)
         top[1].button("All missions", width="stretch", on_click=go, args=("Missions",), kwargs=dict(wo_key=None), icon=":material/grid_view:")
@@ -610,7 +664,110 @@ elif view == "Missions":
             if o.guide and step < len(o.guide):
                 card(f'<div class="n">GUIDE · STEP {step + 1} OF {len(o.guide)}</div>{o.guide[step]}', "cf-guide")
 
-        if stage == 0:                                   # ---- briefing
+        LOOPS = o.key == "triple_loop"
+        SHOW_LOOPS = o.key in ("triple_loop", "blackwell")
+
+        def question_card():
+            card(f'<span class="cf-mono" style="color:#6FA8DC">THE QUESTION</span><div class="ti" style="font-family:\'Source Serif 4\',Georgia,serif;'
+                 f'font-size:25px;font-weight:600;line-height:1.25;color:#fff;margin:4px 0 6px 0">{o.question}</div>'
+                 f'<span style="color:#B4BAC2">{o.purpose or o.teaches}</span>', "cf-card cf-learn")
+
+        if o.kind == "bench":                            # ---- design bench: one GPU
+            b = o.bench
+            done = bool(plans)
+            if not done:
+                question_card()
+            jl, jr = st.columns([2.3, 1], gap="medium")
+            with jr.container(key="cf_ctl"):
+                st.markdown(step("→", "Design the cooling", "Every change is solved at once. Submit when you are happy."), unsafe_allow_html=True)
+                d0 = dict(o.start, **(last[0] if last else {}))
+                if done:
+                    d0 = dict(plans[0])
+                pf = f"bn{key}{var}t{tries}"
+                v = dict(d0)
+                v["method"] = st.radio(":material/mode_fan: Cooling method", list(CHIP_METHODS), list(CHIP_METHODS).index(d0["method"]),
+                                       format_func=lambda k: CHIP_METHODS[k], key=pf + "m", disabled=done)
+                if v["method"] == "liquid":
+                    if "coolant" in o.locks:
+                        st.markdown(f'<div class="cf-mono">Coolant: fixed, {LIQUID_NAMES[o.locks["coolant"]].lower()}</div>', unsafe_allow_html=True)
+                    else:
+                        v["coolant"] = st.radio(":material/water_drop: Coolant", ["water", "glycol"], ["water", "glycol"].index(d0["coolant"]),
+                                                format_func=lambda k: LIQUID_NAMES[k], key=pf + "c", horizontal=True, disabled=done)
+                    v["T_supply_C"] = st.slider(":material/thermostat: Coolant supply temperature [°C]", 20.0, 45.0, float(d0["T_supply_C"]), 1.0,
+                                                key=pf + "t", format="%.0f", disabled=done)
+                    v["flow_lpm"] = st.slider(":material/speed: Coolant flow per GPU [L/min]", 0.2, 3.0, float(d0["flow_lpm"]), 0.1,
+                                              key=pf + "f", format="%.1f", disabled=done)
+                    st.caption(f"The site makes {b['T_free']:.0f} °C coolant with no compressor. Colder than that needs chillers.")
+                else:
+                    v["airflow_m3h"] = st.slider(":material/air: Airflow through the heat sink [m³/h]", 40.0, 220.0, float(d0["airflow_m3h"]), 10.0,
+                                                 key=pf + "a", format="%.0f", disabled=done)
+                    st.caption(f"The hall air is {b['T_air']:.0f} °C, made with chilled water. More airflow raises the heat-transfer "
+                               "coefficient, but fan power climbs with about the cube of the flow.")
+                v.update(o.locks)
+                res = run_bench(o, v)
+                grade, rows = evaluate(o, res)
+
+                def again_b():
+                    st.session_state["wo_last_" + key] = [dict(plans[0])] if plans else None
+                    st.session_state["wo_try_" + key] = tries + 1
+                    st.session_state["wo_gave_up_" + key] = False
+                    plans.clear()
+
+                def give_up_b():
+                    again_b()
+                    st.session_state["wo_gave_up_" + key] = True
+                    plans.append({**BENCH_START, **o.start, **o.solution[0], **o.locks})
+                if not done:
+                    st.button("Submit design", type="primary", width="stretch", on_click=lambda: plans.append(dict(v)), icon=":material/check:")
+                    st.button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
+                              help="Same problem with different numbers. There are three sets.")
+                    with st.expander("Hint"):
+                        st.write(o.hint)
+                else:
+                    st.button("Try again", type="primary" if grade in "CD" else "secondary", width="stretch", on_click=again_b, icon=":material/replay:")
+                    st.button("New numbers", width="stretch", on_click=new_numbers, key="nn1", icon=":material/casino:")
+                    nxt = ORDERS[(ORDERS.index(WORK_ORDERS[key]) + 1) % len(ORDERS)]
+                    st.button(f"Next mission: {nxt.title}", width="stretch", icon=":material/arrow_forward:", on_click=go, args=("Missions",),
+                              kwargs=dict(wo_key=nxt.key))
+            with jl:
+                if done:
+                    best = st.session_state["grades"].get(key)
+                    if (best is None or grade < best) and not st.session_state.get("wo_gave_up_" + key):
+                        st.session_state["grades"][key] = grade
+                    card(outcome_html(grade) + f'<div style="margin-top:10px;color:#B4BAC2">{VERDICT[grade]}</div>'
+                         + (f'<div style="margin-top:10px"><span class="cf-mono">THE ANSWER</span><br>{o.answer}</div>' if grade in "AB" else ""), "cf-card cf-gradecard")
+                    if st.session_state.get("wo_gave_up_" + key):
+                        card("<b>This was the reference answer, shown for you.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one yourself.", "cf-note")
+                else:
+                    card(f'<span class="from"><i></i>INCOMING · {o.client.upper()}</span><div class="cf-brief">{o.brief}</div>', "cf-card cf-job cf-tx")
+                card(targets_table(rows, so_far=not done), "cf-card cf-targets")
+                d = res["design"]
+                card('<div class="cf-mono" style="margin-bottom:6px">WHERE THE TEMPERATURE RISES · FROM THE '
+                     + ("COOLANT" if d["liquid"] else "AIR") + ' TO THE SILICON</div>' + BV.staircase(d, b["T_max"]), "cf-card")
+                st.markdown(BV.tiles(d), unsafe_allow_html=True)
+                card('<div class="cf-mono" style="margin-bottom:6px">EVERY METHOD AT THESE SETTINGS</div>'
+                     + BV.compare_table(res["compare"], b["T_max"], v["method"]), "cf-card")
+                if done and grade in "AB":
+                    card(f"<b>Why it worked.</b> {o.lesson}", "cf-note")
+                elif done:
+                    card(f"<b>Hint.</b> {o.hint}", "cf-learn")
+                    with st.expander("I give up: show me the answer"):
+                        st.markdown(answer_html(o), unsafe_allow_html=True)
+                        st.button("Show the answer for me", icon=":material/smart_display:", on_click=give_up_b, key="pggive")
+                with st.expander("What do these words mean?"):
+                    st.markdown("**Thermal resistance R** = kelvin of temperature rise per watt of heat. Resistances in a row add up.  \n"
+                                "**Fourier's law** = heat conducted through a layer: R = thickness ÷ (conductivity × area).  \n"
+                                "**Reynolds number** = whether the flow is smooth (laminar) or mixing (turbulent).  \n"
+                                "**Darcy-Weisbach** = pressure lost to friction: ΔP = f (L/D) ρV²/2.  \n"
+                                "**Vapor chamber** = a flat sealed plate where liquid boils and condenses, spreading heat far better than solid copper.")
+            if done:
+                attempt = (var, tries)
+                if st.session_state.get("wo_pop_" + key) != attempt and not st.session_state.get("wo_gave_up_" + key):
+                    st.session_state["wo_pop_" + key] = attempt
+                    FX.fire(dict(A="gold", B="win", C="meh", D="fail")[grade], f"{key}-{var}-{tries}-r", SND)
+                    result_popup(o, grade, rows, None, again_b, give_up_b)
+        elif stage == 0:                                 # ---- briefing
+            question_card()
             jl, jr = st.columns([2.3, 1], gap="medium")
             with jl:
                 card(f'<div style="display:flex;gap:18px;align-items:flex-start">'
@@ -621,13 +778,29 @@ elif view == "Missions":
                 if o.events:
                     card("<b>Heads up:</b> something will happen mid-shift. The day pauses so you can change the plant and resume.", "cf-note")
                 card(targets_table(), "cf-card cf-targets")
+                if LOOPS:
+                    with st.expander("Borrowed from nuclear power plants: the idea and a comparison"):
+                        st.markdown(
+                            "A nuclear plant must keep cooling whatever breaks, so it is built from **several independent cooling loops**, "
+                            "each with its own pumps and heat exchangers, **isolation valves** that close a faulty loop automatically, "
+                            "and **more heat-rejection capacity** than it needs. This mission borrows those ideas, not the reactor.\n\n"
+                            "| | AI data center | Nuclear power plant |\n|---|---|---|\n"
+                            "| Heat source | GPUs and servers | Nuclear fission |\n"
+                            "| Purpose of the cooling | Keep chips cool enough to run | Carry reactor heat to the turbines, then condense the steam |\n"
+                            "| Coolant temperature | Low: tens of °C | High: hundreds of °C, at high pressure |\n"
+                            "| Chillers | Often | No |\n"
+                            "| Pumps, heat exchangers, cooling towers | Yes | Yes |\n"
+                            "| If cooling fails | Overheating and downtime | A nuclear safety event |\n"
+                            "| So redundancy is | A cost decision | Required |")
                 with st.expander("What do these words mean?"):
                     st.markdown("**PUE** = total power ÷ computer power; lower is better.  \n**Server inlet** = temperature of the air (or coolant) reaching the servers.  \n"
-                                "**Compute lost** = work the GPUs skipped because they got too hot.")
+                                "**Compute lost** = work the GPUs skipped because they got too hot.  \n"
+                                "**Junction** = the silicon inside the GPU; it sits above its coolant by heat × thermal resistance.  \n"
+                                "**N + 1** = one more loop than the load needs, so any single loop can fail.")
                 guide(2 if ("wo_prev_" + key) in st.session_state else 0)
             with jr.container(key="cf_ctl"):
                 st.markdown(step("→", "Set the plant, then start", "Open a control, change it, click outside to close."), unsafe_allow_html=True)
-                v = settings_toolbar(f"wo{key}{var}t{tries}s0", o.locks, dict(o.start, **last[0]) if last else o.start, o.limits, vertical=True)
+                v = settings_toolbar(f"wo{key}{var}t{tries}s0", o.locks, dict(o.start, **last[0]) if last else o.start, o.limits, vertical=True, loops=LOOPS)
                 if last:
                     st.caption("These are the settings from your last attempt.")
                 fixed = [LOCK_NAMES[k] for k in o.locks if k in LOCK_NAMES]
@@ -646,10 +819,10 @@ elif view == "Missions":
             day = run_wo(key, var, tuple(freeze(p) for p in plans), until)
             if not finished:                             # ---- paused at an event
                 ev = [e for e in o.events if e.pause][stage - 1]
-                kind = dict(trip="trip", heat="heat", load="load").get(ev.kind, "price")
-                card(alert(kind, f"{'⚠ ' if ev.kind == 'trip' else ''}PAUSED AT {int(ev.t):02d}:{int(ev.t % 1 * 60):02d}", ev.title, ev.text,
-                           "#E5574B" if ev.kind == "trip" else "#D9A441"), ("cf-alert" if ev.kind == "trip" else "cf-note") + " cf-event")
-                FX.fire("alarm" if ev.kind == "trip" else "notice", f"{key}-{var}-{tries}-p{stage}", SND)
+                kind = dict(trip="trip", train="trip", heat="heat", load="load").get(ev.kind, "price")
+                card(alert(kind, f"{'⚠ ' if ev.kind in ('trip', 'train') else ''}PAUSED AT {int(ev.t):02d}:{int(ev.t % 1 * 60):02d}", ev.title, ev.text,
+                           "#E5574B" if ev.kind in ("trip", "train") else "#D9A441"), ("cf-alert" if ev.kind in ("trip", "train") else "cf-note") + " cf-event")
+                FX.fire("alarm" if ev.kind in ("trip", "train") else "notice", f"{key}-{var}-{tries}-p{stage}", SND)
                 dflt = dict(plans[-1])
                 if last and stage < len(last):               # repeat what you changed at this pause last time
                     dflt.update({k: x for k, x in last[stage].items() if last[stage - 1].get(k) != x})
@@ -659,13 +832,15 @@ elif view == "Missions":
                     st.markdown(step("→", "Change the plant, then resume", "What you set applies from now to the end of the day."), unsafe_allow_html=True)
                     if dflt != plans[-1]:
                         st.caption("The change you made at this pause last time is already applied.")
-                    v = settings_toolbar(f"wo{key}{var}t{tries}s{stage}", o.locks, dflt, o.limits, vertical=True)
+                    v = settings_toolbar(f"wo{key}{var}t{tries}s{stage}", o.locks, dflt, o.limits, vertical=True, loops=LOOPS, built=True)
                     st.button("Resume mission", type="primary", width="stretch", on_click=lambda: plans.append(v), icon=":material/play_arrow:")
                     st.button("Restart", width="stretch", on_click=lambda: plans.clear(), icon=":material/replay:")
                     with st.expander("Hint"):
                         st.write(o.hint)
                 with pl:
-                    st.iframe(plant_html(day, start="end", focus="hall" if ev.kind in ("trip", "load") else "tower"), height=PLANT_H)
+                    if SHOW_LOOPS:
+                        card('<div class="cf-mono" style="margin-bottom:4px">THE COOLING LOOPS RIGHT NOW</div>' + loops_html(day), "cf-card")
+                    st.iframe(plant_html(day, start="end", focus="hall" if ev.kind in ("trip", "load", "train") else "tower"), height=PLANT_H)
                 T.tour("pause", T.PAUSE, FORCE)
             else:                                        # ---- debrief
                 grade, rows = evaluate(o, day.metrics)
@@ -681,6 +856,8 @@ elif view == "Missions":
                 a, b = st.columns([1, 2.1])
                 with a:
                     card(outcome_html(grade, rankup) + f'<div style="margin-top:10px;color:#B4BAC2">{VERDICT[grade]}</div>', "cf-card cf-gradecard")
+                    card(f'<span class="cf-mono">THE QUESTION</span><br><b>{o.question}</b>'
+                         + (f'<br><span class="cf-mono" style="display:inline-block;margin-top:8px">THE ANSWER</span><br>{o.answer}' if grade in "AB" else ""), "cf-card")
                 with b:
                     card(targets_table(rows), "cf-card cf-targets")
                 if o.guide:
@@ -724,12 +901,16 @@ elif view == "Missions":
                     when = ["at the start"] + [f"at {int(t):02d}:{int(t % 1 * 60):02d}" for t in pauses]
                     fx = explain.effects(run_wo(key, var, tuple(freeze(p) for p in last), 24.0), day, labels="Since your last attempt: ",
                                          stages=[(when[k], last[k], plans[k]) for k in range(len(plans))])
+                if SHOW_LOOPS:
+                    worst = float(day.series["hour"][int(np.nanargmax(day.series["T_inlet"]))])
+                    card(f'<div class="cf-mono" style="margin-bottom:4px">THE COOLING LOOPS AT THE HOTTEST MOMENT · {int(worst):02d}:{int(worst % 1 * 60):02d}</div>'
+                         + loops_html(day, worst), "cf-card")
                 day_dashboard(day, "wo" + key, fx=fx)
                 attempt = (var, tries)                           # the pop-up opens once for each finished attempt
                 if st.session_state.get("wo_pop_" + key) != attempt and not st.session_state.get("wo_gave_up_" + key):
                     st.session_state["wo_pop_" + key] = attempt
                     FX.fire(dict(A="gold", B="win", C="meh", D="fail")[grade], f"{key}-{var}-{tries}-r", SND, rank=bool(rankup))
-                    result_popup(o, grade, rows, fx, again, give_up, rankup)
+                    result_popup(o, grade, rows, fx, again, give_up, rankup, day)
                 else:
                     T.tour("result", T.RESULT, FORCE)
 
@@ -748,7 +929,7 @@ elif view == "Console":
         with st.container(key="cf_step2"):
             st.markdown(step(2, "Set the plant", "Pick a starting point, then open a control and change it."), unsafe_allow_html=True)
             preset = st.selectbox(":material/tune: Start from", list(PRESETS))
-            v = settings_toolbar("con" + preset, defaults=PRESETS[preset], vertical=True)
+            v = settings_toolbar("con" + preset, defaults=PRESETS[preset], vertical=True, loops=True)
             pk = "con" + preset
 
             def bump(key, value):

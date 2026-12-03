@@ -136,8 +136,8 @@ TARIFFS = {
 @dataclass(frozen=True)
 class Event:
     t: float            # hour the event starts
-    kind: str           # 'trip' | 'heat' | 'humid' | 'price' | 'load' | 'notice' (no physical effect)
-    value: float        # chillers lost | K added | K added to dew point | price multiplier | MW added
+    kind: str           # 'trip' | 'train' | 'heat' | 'humid' | 'price' | 'load' | 'notice' (no physical effect)
+    value: float        # chillers lost | cooling trains lost | K added | K added to dew point | price multiplier | MW added
     until: float = 24.0 # hour it ends
     title: str = ""
     text: str = ""
@@ -146,13 +146,15 @@ class Event:
 
 def disturbance(events, hour):
     """Net effect of all active events at a given hour."""
-    d = dict(n_lost=0, dT_db=0.0, dT_dew=0.0, price_mult=1.0, load_add=0.0)
+    d = dict(n_lost=0, trains_lost=0, dT_db=0.0, dT_dew=0.0, price_mult=1.0, load_add=0.0)
     for e in events:
         if not (e.t <= hour < e.until):
             continue
         ramp = min(1.0, (hour - e.t) / 0.5)          # weather arrives over half an hour
         if e.kind == "trip":
             d["n_lost"] += int(e.value)
+        elif e.kind == "train":
+            d["trains_lost"] += int(e.value)
         elif e.kind == "heat":
             d["dT_db"] += e.value * ramp
         elif e.kind == "humid":

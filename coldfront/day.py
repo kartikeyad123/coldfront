@@ -19,6 +19,20 @@ import numpy as np
 from .plant import PlantSettings, plant_step, C2K
 from .heat_rejection import wet_bulb, relative_humidity, RHO_WATER, CP_WATER
 from .scenarios import CLIMATES, WORKLOADS, TARIFFS, disturbance
+from functools import lru_cache
+from .hydraulics import freezing_point_C
+from . import chip as _chip
+
+
+@lru_cache(maxsize=None)
+def _rise(flow_lpm, T_half):
+    return _chip.rack_rise("water", flow_lpm, T_half / 2.0)
+
+
+def rack_rise(coolant, flow_lpm, T_C):
+    """K from cold-plate coolant to GPU junction; coolant properties taken at the nearest 0.5 C."""
+    return _rise(flow_lpm, round(2 * min(95.0, max(1.0, T_C))))
+
 
 
 @dataclass
@@ -115,7 +129,10 @@ def simulate_plan(plans, breaks, climate_key, workload_key, dt=30.0, tariff_key=
         cmd = tank_command(s, price)
         E_tank = s.tank_MWh * 3.6e9
         lim = (soc * E_tank / dt, (1.0 - soc) * E_tank / dt) if s.tank else None
-        p = plant_step(s, Q_demand, T_db, T_wb, cmd, soc, T_dp, clim.P_atm, n_avail, lim)
+        p = plant_step(s, Q_demand, T_db, T_wb, cmd, soc, T_dp, clim.P_atm, n_avail, lim, d["trains_lost"])
+        # GPU junction temperature (liquid cooling): coolant to the cold plate plus the rise across the
+        # resistance chain of chip.py for a 500 W GPU
+        T_j = (T_in - C2K) + rack_rise("water", s.gpu_flow_lpm, T_in - C2K) if s.rack_cooling == "liquid" else np.nan
 
         P_aux = p["P_chw"] + p["P_cw"] + p["P_fans"] + P_crah
         P_cool = p["W_comp"] + P_aux
@@ -125,7 +142,8 @@ def simulate_plan(plans, breaks, climate_key, workload_key, dt=30.0, tariff_key=
         on = p["W_comp"] > 0
         rows.append(dict(
             hour=hour, T_db=T_db - C2K, T_wb=T_wb - C2K, T_dew=T_dp - C2K, rh=rh, price=price,
-            Q_it_req=Q_it_req, Q_it=Q_it, throttle=thr, T_inlet=T_in - C2K, soc=soc,
+            Q_it_req=Q_it_req, Q_it=Q_it, throttle=thr, T_inlet=T_in - C2K, soc=soc, T_junction=T_j,
+            phi=p["phi"], trains_on=max(0, s.trains - d["trains_lost"]),
             m_cold=soc * M_tank if s.tank else 0.0, T_limit=s.T_limit_C,
             Q_demand=Q_demand, Q_loop=p["Q_loop"], Q_delivered=p["Q_delivered"], Q_fc=p["Q_fc"], Q_ch=p["Q_ch"],
             Q_dis=p["Q_dis"], Q_chg=p["Q_chg"], shortfall=p["shortfall"],
@@ -232,6 +250,11 @@ def day_metrics(s, x, dt, C_hall, E_tank):
         E_pump_heat_MWh=(_integral(x["P_chw_shaft"], dt) + _integral(x["P_cw_shaft"], dt)) * J2MWh,
         E_rej_MWh=E_rej * J2MWh, E_shaft_MWh=_integral(x["W_shaft"], dt) * J2MWh,
         margin_T=float(np.min(x["T_limit"] - x["T_inlet"])),
+        T_junction_max=float(np.nanmax(x["T_junction"])) if s.rack_cooling == "liquid" else float("nan"),
+        installed_pct=float(s.installed_pct),
+        T_db_min=float(x["T_db"].min()),
+        freeze_K=max(0.0, freezing_point_C(s.loop_fluid) - float(x["T_db"].min())),
+        Q_peak_pct=100 * float(x["Q_loop"].max()) / s.Q_design,
         plr_mean=float(np.nanmean(np.where(x["n_on"] > 0, x["plr"], np.nan))) if (x["n_on"] > 0).any() else float("nan"),
         eff2_mean=float(np.nanmean(x["cop_cycle"] / x["cop_carnot"])) if valid.any() else float("nan"),
     )

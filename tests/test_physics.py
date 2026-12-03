@@ -136,6 +136,8 @@ def test_overloaded_plant_stays_finite():
     import numpy as np
     from coldfront.plant import PlantSettings, MAX_FLOW
     for o in ORDERS:
+        if o.kind != "day":
+            continue
         bad = dict(o.start, n_chillers=1, dT_chw=4.0, rejection="dry", eta_rated=0.6)
         bad.update(o.locks)
         day = run_order(o, [PlantSettings(**bad)] * (len(o.pauses) + 1), 24.0)
@@ -147,13 +149,13 @@ def test_overloaded_plant_stays_finite():
 
 
 def test_every_problem_set_has_an_A_and_needs_its_lever():
-    """All 18 problem sets: the reference solution earns an A, the passing play
+    """All 24 problem sets: the reference solution earns an A, the passing play
     passes, doing nothing does not pass, and warm water alone is not enough
     where the problem is about another control."""
     from coldfront import contracts as C
     for key, sets in C.VARIANTS.items():
         for o in sets:
-            grade = lambda steps: C.evaluate(o, C.run_order(o, C.plans_for(o, steps)).metrics)[0]
+            grade = lambda steps: C.evaluate(o, C.play(o, steps))[0]
             assert grade(o.solution) == "A", (key, o.client)
             assert grade(o.passing) in "AB", (key, o.client)
             assert grade(()) in "CD", (key, o.client)
@@ -184,3 +186,48 @@ def test_ask_the_plant_understands_rephrasings():
         S = ask.stats(d)
         for key, (_, fn, _) in ask.TOPICS.items():
             assert "nan" not in fn(d, S, set()), key
+
+
+def test_darcy_weisbach_and_glycol():
+    """Laminar friction is 64/Re, turbulent matches the Moody chart, and the glycol mix
+    freezes below zero and costs flow, head and pump power for the same heat."""
+    from coldfront import hydraulics as H
+    assert H.friction_factor(1000) == pytest.approx(0.064)
+    assert H.friction_factor(1e5) == pytest.approx(0.018, abs=0.0005)             # smooth pipe, Moody chart
+    assert H.friction_factor(1e5, 0.001) == pytest.approx(0.0222, abs=0.0006)     # relative roughness 0.001
+    d = H.darcy_weisbach(1000.0, 1e-3, 2.0, 0.05, 10.0, K=2.0)
+    assert d["dP"] == pytest.approx((d["f"] * 10 / 0.05 + 2.0) * 0.5 * 1000 * 4.0) and d["regime"] == "turbulent"
+    assert H.pipe_drop("water", 30, 2.0, 0.05, 50)["dP"] > 3.5 * H.pipe_drop("water", 30, 1.0, 0.05, 50)["dP"]
+    assert -15 < H.freezing_point_C("glycol") < -10 and H.freezing_point_C("water") == 0
+    flow, head, power = H.glycol_penalty()
+    assert flow > 1.05 and head > 1.05 and power > 1.15
+
+
+def test_gpu_cooling_resistance_chain():
+    """T_junction = T_in + Q R. Copper beats aluminium, a vapor chamber cuts spreading, liquid beats
+    air with far less power, more flow cools more, and glycol runs hotter than water."""
+    from coldfront import chip as G
+    c = G.compare(T_supply_C=40.0)
+    for d in c.values():
+        assert d["T_junction"] == pytest.approx(d["T_in"] + 500 * sum(r for _, r in d["chain"]))
+    assert c["air_al"]["T_junction"] > c["air_cu"]["T_junction"] > c["air_vc"]["T_junction"] > c["liquid"]["T_junction"]
+    assert c["liquid"]["power"] < 0.05 * c["air_vc"]["power"]
+    assert not c["air_hp"]["fits"] and c["liquid"]["fits"]
+    slow, fast = G.design(flow_lpm=0.5), G.design(flow_lpm=2.0)
+    assert slow["T_junction"] > fast["T_junction"] and fast["power"] > 20 * slow["power"]
+    assert slow["T_out"] == pytest.approx(slow["T_in"] + 500 / slow["m_cp"])       # coolant energy balance
+    assert G.design(coolant="glycol")["T_junction"] > G.design(coolant="water")["T_junction"]
+    assert G.spreading_resistance(398, 0.005, 9e-4, 9e-4, 0.05) == 0
+
+
+def test_independent_loops_survive_one_failure():
+    """One loop of one: all cooling stops. Three loops of 40 %: two remain and carry a 78 % peak.
+    The energy balance still closes, and water in a freezing outdoor loop is flagged."""
+    ev = (Event(14.0, "train", 1, 24.0),)
+    run = lambda **k: simulate_plan([PlantSettings(rack_cooling="liquid", rejection="dry", T_chws_C=30.0, **k)], [],
+                                    "chicago_w", "inference", events=ev).metrics
+    one, three = run(), run(trains=3, train_pct=40.0, loop_fluid="glycol")
+    assert one["compute_lost_pct"] > 20 and three["compute_lost_pct"] == 0
+    assert three["energy_balance_err_pct"] < 0.05 and one["energy_balance_err_pct"] < 0.05
+    assert one["freeze_K"] > 5 and three["freeze_K"] == 0 and three["installed_pct"] == 120
+    assert three["pue"] > run(trains=3, train_pct=40.0)["pue"]                    # glycol costs pump power

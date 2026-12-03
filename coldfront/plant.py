@@ -75,6 +75,12 @@ class PlantSettings:
     crah_fan_frac: float = 0.02     # air-handler fan power as a fraction of IT power (air cooling)
     liquid_aux_frac: float = 0.006  # CDU pumps + residual air fans, fraction of IT (liquid cooling)
     overhead_frac: float = 0.06     # UPS and electrical losses, lighting
+    # independent cooling trains (the idea nuclear plants use): each train is its own pumps,
+    # plate heat exchanger and heat-rejection cells, sized to carry train_pct % of the design heat
+    trains: int = 1
+    train_pct: float = 100.0
+    loop_fluid: str = "water"       # liquid in the outdoor heat-rejection loop: 'water' or 'glycol'
+    gpu_flow_lpm: float = 1.5       # coolant through each GPU cold plate (liquid cooling), L/min
     # chilled-water storage tank (optional transient system)
     tank: bool = False
     tank_MWh: float = 20.0          # thermal storage capacity (cooling)
@@ -128,10 +134,17 @@ class PlantSettings:
         return self.n_installed * self.chiller_cap_MW * 1e6
 
     @property
+    def installed_pct(self):
+        """Installed train capacity as a percentage of the design heat."""
+        return self.trains * self.train_pct
+
+    @property
     def tank_mass(self):
         """kg of water in the storage tank."""
         return self.tank_MWh * 3.6e9 / (CP_WATER * self.dT_chw)
 
+
+from .hydraulics import glycol_penalty   # noqa: E402
 
 MAX_FLOW = 1.5      # largest chilled-water flow, as a multiple of design flow
 
@@ -175,13 +188,18 @@ def chiller_plant(s: PlantSettings, Q_chillers, T_ecw, n_avail=None):
 
 
 def plant_step(s: PlantSettings, Q_demand, T_db, T_wb, tank_cmd=0.0, tank_soc=0.0,
-               T_dew=None, P_atm=101325.0, n_avail=None, tank_limits=None):
+               T_dew=None, P_atm=101325.0, n_avail=None, tank_limits=None, trains_lost=0):
     """Solve the plant for one instant (every device here is SSSF).
 
     Q_demand : heat (W) the cooling coils take out of the hall right now
     tank_cmd : +1 charge the tank, -1 discharge it, 0 idle (operator rule)
     n_avail  : chillers available right now (None = all in the settings)
+    trains_lost : cooling trains out of service right now
     """
+    # Each train carries train_pct % of the design heat. With trains out, the plant can move
+    # no more heat than the trains still running allow (pumps, exchangers and coolers are lost together).
+    phi = min(1.0, max(0, s.trains - trains_lost) * s.train_pct / 100.0)
+    Q_cap = float("inf") if phi >= 1.0 else phi * s.Q_design
     n_avail = s.n_chillers if n_avail is None else n_avail
     capacity = n_avail * s.chiller_cap_MW * 1e6
     m_chw_design = s.Q_design / (CP_WATER * 6.0)
@@ -203,10 +221,11 @@ def plant_step(s: PlantSettings, Q_demand, T_db, T_wb, tank_cmd=0.0, tank_soc=0.
     P_chw = P_chw_shaft = 0.0
     for _ in range(4):
         Q_loop = Q_demand + P_chw_shaft
+        Q_served = min(Q_loop, Q_cap)
         # 2. Free cooling takes the first share (it is nearly free)
         f_fc = free_cooling_fraction(T_sink, s.T_chws, s.T_chwr, s.hx_approach) if s.free_cooling else 0.0
-        Q_fc = f_fc * Q_loop
-        remaining = Q_loop - Q_fc
+        Q_fc = f_fc * Q_served
+        remaining = Q_served - Q_fc
         # 3. Storage tank: discharge on command, or as backup if the chillers are short
         Q_dis = Q_chg = 0.0
         if s.tank and tank_cmd < 0 and tank_soc > 0:
@@ -216,14 +235,14 @@ def plant_step(s: PlantSettings, Q_demand, T_db, T_wb, tank_cmd=0.0, tank_soc=0.
         remaining -= Q_dis
         # 4. Chillers carry the rest, up to their capacity
         Q_ch = min(remaining, capacity)
-        shortfall = remaining - Q_ch
+        shortfall = remaining - Q_ch + (Q_loop - Q_served)
         if s.tank and tank_cmd > 0 and tank_soc < 1:
             Q_chg = max(0.0, min(rate, s.charge_plr_max * capacity - Q_ch, chg_max))
         # The pumps and valves have a largest flow (MAX_FLOW x the design flow at this
         # temperature rise). Without it, an overloaded hall asks for ever more flow, the
         # pump heat (which grows with flow cubed) adds to the load, and the loop runs away.
         m_max = MAX_FLOW * max(m_chw_design, s.Q_design / (CP_WATER * s.dT_chw))
-        m_chw = min((Q_loop + Q_chg) / (CP_WATER * s.dT_chw), m_max)
+        m_chw = min((Q_served + Q_chg) / (CP_WATER * s.dT_chw), m_max)
         if Q_fc + Q_dis + Q_ch + Q_chg <= 0.0:
             m_chw = 0.0      # nothing can take the heat away: the controller stops the pumps
         P_chw, P_chw_shaft = pump(s, m_chw, m_chw_design, s.dP_chw_kPa)
@@ -236,6 +255,11 @@ def plant_step(s: PlantSettings, Q_demand, T_db, T_wb, tank_cmd=0.0, tank_soc=0.
     for _ in range(5):
         m_cw = (Q_rej + P_cw_shaft) / (CP_WATER * s.dT_cw)
         P_cw, P_cw_shaft = pump(s, m_cw, m_cw_design, s.dP_cw_kPa)
+        if s.loop_fluid == "glycol":     # same heat and rise in the same pipes: more flow, more friction (Darcy-Weisbach)
+            flow_x, head_x, power_x = glycol_penalty()
+            P_cw, P_cw_shaft = P_cw * power_x, P_cw_shaft * power_x
+    if s.loop_fluid == "glycol":
+        m_cw *= glycol_penalty()[0]
     Q_rej += P_cw_shaft
 
     # 6. Fans and water
@@ -250,7 +274,7 @@ def plant_step(s: PlantSettings, Q_demand, T_db, T_wb, tank_cmd=0.0, tank_soc=0.
     return dict(
         T_sink=T_sink, approach_rej=approach_rej, LG=LG, f_fc=f_fc, Q_fc=Q_fc, Q_dis=Q_dis, Q_chg=Q_chg,
         Q_ch=Q_ch, Q_loop=Q_loop, Q_delivered=Q_demand - shortfall, shortfall=shortfall,
-        n_on=ch["n_on"], n_avail=n_avail, plr=ch["plr"], eta=ch["eta"], cycle=ch["cycle"], x=o["x"],
+        phi=phi, n_on=ch["n_on"], n_avail=n_avail, plr=ch["plr"], eta=ch["eta"], cycle=ch["cycle"], x=o["x"],
         approach_evap=o["approach_evap"], approach_cond=o["approach_cond"],
         m_ref=ch["m_ref"], W_comp=ch["W_comp"], W_shaft=ch["W_shaft"], W_fixed=ch["W_fixed"],
         Q_cond=ch["Q_cond"], Q_rej=Q_rej,

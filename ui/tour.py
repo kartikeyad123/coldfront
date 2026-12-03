@@ -27,7 +27,7 @@ HOME = [
     dict(button="Open the console", title="Or just explore",
          text="The console is free play. Pick any city and any plant and just experiment. There are no targets to hit."),
     dict(css='[data-testid="stButtonGroup"], [role="radiogroup"]', title="Seven views",
-         text="Missions are six graded shifts. Console is free play. Chiller lab is one refrigeration cycle. Compare runs two plans side by side. Proof shows how the model was checked. Build a chiller is a three-minute game for beginners. Every page has its own tour: press Take the tour.", last="Got it"),
+         text="Missions are eight graded questions. Console is free play. Chiller lab is one refrigeration cycle. Compare runs two plans side by side. Proof shows how the model was checked. Build a chiller is a three-minute game for beginners. Every page has its own tour: press Take the tour.", last="Got it"),
 ]
 
 BRIEF = [
@@ -66,10 +66,10 @@ PAUSE = [
 ]
 
 LIST = [
-    dict(css=".cf-wocard", title="Six missions",
-         text="Each card is one shift at a client's site, with its own problem to solve. They are in the recommended order, but all are open."),
+    dict(css=".cf-wocard", title="Eight missions",
+         text="Each card is one question about keeping an AI data center cool. They are in the recommended order, but all are open."),
     dict(css=".cf-rank", title="Your rank",
-         text="Clear shifts to fill the bar and collect medals. Six golds makes you Chief engineer."),
+         text="Clear shifts to fill the bar and collect medals. Gold on every mission makes you Chief engineer."),
     dict(button="Play", title="Play one",
          text="Press Play to read the briefing and its objectives. Each mission has three sets of numbers.", last="Got it"),
 ]

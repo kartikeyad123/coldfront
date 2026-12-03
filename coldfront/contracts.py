@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from .scenarios import Event
 from .plant import PlantSettings
 from .day import simulate_plan
+from . import chip as chip_model
 
 
 @dataclass(frozen=True)
@@ -46,12 +47,18 @@ class WorkOrder:
     lever: str = ""                                 # the control this problem is about
     passing: tuple = ()                             # reference play that just passes (grade B or better)
     solution: tuple = ()                            # reference play that earns an A: changes at each stage
+    kind: str = "day"                               # 'day' = run the plant for 24 h; 'bench' = design the cooling of one GPU
+    bench: dict = field(default_factory=dict)       # bench missions: the chip, the space and the site limits
+    purpose: str = ""                               # one line: what this mission is for
+    question: str = ""                              # the mission as one question
+    answer: str = ""                                # the answer in one sentence
 
     @property
     def pauses(self):
         return [e.t for e in self.events if e.pause]
 
 
+DESIGN_KEYS = ("trains", "train_pct", "loop_fluid")
 INLET = Target("T_inlet_max", 27.0, "Peak server inlet", "°C")
 COMPUTE = Target("compute_lost_pct", 0.0, "Compute lost", "%", nd=2)
 
@@ -188,33 +195,133 @@ def _not_a_drop(i):
                        price_discharge=95.0),))
 
 
+JUNCTION = Target("T_junction_max", 85.0, "Peak GPU junction", "°C")
+
+
 def _blackwell(i):
     climate, client = (("phoenix", "Neocloud, Phoenix"), ("la_hot", "Neocloud, Los Angeles"),
                        ("chicago_s", "Neocloud, Chicago"))[i]
     n = NUMBERS["blackwell"][i]
     return WorkOrder(
-        "blackwell", "06", "Blackwell Retrofit", client,
-        f"The hall now holds liquid-cooled GPU racks (about 130 kW each). Keep the coolant to the GPUs within "
-        f"40 °C, lose no compute, use no more than 1 MWh of compressor electricity and reach a PUE of {n['limit']:.3f}.",
+        "blackwell", "06", "Direct to Chip", client,
+        f"The hall now holds liquid-cooled GPU racks (about 130 kW each). Coolant flows through a cold plate on every GPU "
+        f"and gives its heat to a warm-water loop. Keep the coolant to the cold plates within 40 °C and every GPU junction "
+        f"within 85 °C, lose no compute, use no more than 1 MWh of compressor electricity and reach a PUE of {n['limit']:.3f}.",
         climate, "inference", locks=dict(rack_cooling="liquid", rejection="tower"),
         events=(Event(13.0, "trip", 2, 24.0, "Two chillers have tripped",
                       "A power-quality fault has taken two chillers offline at the hottest hour. Six megawatts "
                       "of chiller capacity are left for an 8 MW hall."),),
-        targets=(Target("T_inlet_max", 40.0, "Peak coolant to GPUs", "°C"), COMPUTE,
+        targets=(Target("T_inlet_max", 40.0, "Peak coolant to cold plates", "°C"), JUNCTION, COMPUTE,
                  Target("E_comp_MWh", 1.0, "Compressor electricity", "MWh", "efficiency", 0.1, 2),
                  _eff("pue", "Daily PUE", "", n, 3)),
-        teaches="Liquid cooling: warm facility water removes the refrigeration cycle.",
-        lever="Facility water temperature, far above the air-cooled range",
-        hint="Cold plates accept coolant up to 40 °C. How warm can the facility water be?",
-        lesson="GPU cold plates accept warm coolant, so the facility water can be warmer than the tower water even "
-               "on the hottest day. Free cooling then carries the whole load, the compressors stop, and losing two "
-               "chillers no longer matters. The racks receive the water plus 4 K, so stay at or below 36 °C.",
+        teaches="Direct-to-chip cooling with a warm-water loop removes the refrigeration cycle.",
+        purpose="Show why liquid on the chip lets the whole plant run warm, with the compressors off.",
+        lever="Warm-water loop temperature, far above the air-cooled range",
+        hint="A cold plate has so little thermal resistance that 40 °C coolant still keeps the GPU under 85 °C. "
+             "How warm can the water loop be?",
+        lesson="A cold plate puts liquid a few millimetres from the silicon, so the resistance from junction to coolant is "
+               "small: the GPU sits only about 34 K above its coolant. The water loop can therefore be warmer than the "
+               "tower water even on the hottest day. Free cooling then carries the whole load, the compressors stop, and "
+               "losing two chillers no longer matters. The cold plates receive the loop water plus 4 K, so stay at or below 36 °C.",
         passing=(dict(T_chws_C=30.0),), solution=(dict(T_chws_C=30.0),))
 
 
+def _triple_loop(i):
+    climate, client, work, hour = (("chicago_w", "Research lab, Chicago", "inference", 14.0),
+                                   ("denver", "Research lab, Denver", "inference", 15.0),
+                                   ("chicago_w", "Research lab, Chicago", "training", 3.0))[i]
+    n = NUMBERS.get("triple_loop", [dict(limit=9.0, a=9.0, cap=200, cap_a=200, peak=80)] * 3)[i]
+    cold = climate == "chicago_w"
+    fluid = "glycol" if cold else "water"
+    big = n["cap_a"] >= 150
+    return WorkOrder(
+        "triple_loop", "07", "Three Loops", client,
+        f"Design the cooling the way a nuclear plant does: independent loops that share nothing, so one failure cannot "
+        f"stop the cooling. One loop will fail today. Peak heat is {n['peak']:.0f} % of the plant's design capacity. "
+        f"Lose no compute, keep every GPU junction within 85 °C, install no more than {n['cap']:.0f} % capacity in total"
+        + (", keep the outdoor loop from freezing" if cold else "") + f" and reach a PUE of {n['limit']:.3f}.",
+        climate, work, locks=dict(rack_cooling="liquid", rejection="dry"), start=dict(T_chws_C=30.0),
+        events=(Event(hour, "train", 1, 24.0, "A cooling loop has lost its pump",
+                      "The pump on one loop has seized. Its isolation valves closed automatically and the fault was "
+                      "detected in seconds. Any other loops you built are untouched, because they share no pump, "
+                      "no heat exchanger and no cooler with it. Hardware cannot be added now."),),
+        targets=(COMPUTE, JUNCTION, Target("freeze_K", 0.0, "Freezing risk in the outdoor loop", "K"),
+                 Target("installed_pct", n["cap"], "Installed loop capacity", "%", "efficiency", n["cap_a"], 0),
+                 _eff("pue", "Daily PUE", "", n, 3)),
+        teaches="Redundancy: N + 1 independent loops survive any single failure.",
+        purpose="Show how to build a plant that keeps cooling when a part of it fails.",
+        lever="Number and size of independent cooling loops",
+        hint="With one loop out, the loops that remain must still carry the peak heat: (N − 1) × size ≥ peak. "
+             + ("The coldest air today is below 0 °C. " if cold else "It never freezes here, and glycol costs pump power. ")
+             + "A wider temperature rise needs less flow.",
+        lesson="A single loop is a single point of failure: lose its pump and all cooling stops. Split the plant into "
+               f"independent loops and size them so that the loops left after one failure still carry the peak "
+               f"({n['peak']:.0f} % of design here). That is N + 1 redundancy. Three smaller loops do it with less "
+               "installed capacity than two large ones. "
+               + ("Outdoor pipes filled with water would freeze, so the heat-rejection loop needs glycol. Glycol is thicker and "
+                  "holds less heat per kilogram, so the same heat needs more flow and more pump power (Darcy-Weisbach). "
+                  if cold else "Glycol is only for freezing sites: it is thicker and holds less heat, so it costs pump power. ")
+               + "A wider temperature rise wins that power back.",
+        passing=(dict(trains=3 if not big else 2, train_pct=50.0 if not big else 100.0, loop_fluid=fluid),),
+        solution=(dict(trains=3, train_pct=float(n["cap_a"]) / 3, loop_fluid=fluid, dT_chw=10.0, T_chws_C=36.0),))
+
+
+BENCH_START = dict(method="air_al", airflow_m3h=100.0, coolant="water", flow_lpm=1.5, T_supply_C=25.0)
+
+
+def _gpu500(i):
+    T_max, T_free, T_air, coolant, client = ((85.0, 40.0, 30.0, None, "Chip maker, Santa Clara"),
+                                             (85.0, 38.0, 30.0, "glycol", "Chip maker, Austin"),
+                                             (80.0, 36.0, 27.0, None, "Chip maker, Taipei"))[i]
+    n = NUMBERS.get("gpu500", [dict(limit=9e9, a=9e9, flow=1.0)] * 3)[i]
+    locks = dict(coolant=coolant) if coolant else {}
+    return WorkOrder(
+        "gpu500", "08", "The 500 W GPU", client,
+        f"One GPU makes 500 W of heat on a die 30 mm square. Keep its junction at or below {T_max:.0f} °C inside a 2U server "
+        f"(55 mm of height). The site can make {T_free:.0f} °C coolant with no compressor, or {T_air:.0f} °C air with chillers. "
+        f"Spend no more than {n['limit']:.0f} W of fan or pump power per 1,000 GPUs."
+        + (" This site's coolant loops are filled with a propylene-glycol mix." if coolant else ""),
+        "la_typical", "inference", locks=locks, start=dict(BENCH_START, **locks),
+        targets=(Target("T_junction", T_max, "GPU junction temperature", "°C"),
+                 Target("height_over_mm", 0.0, "Height over the space available", "mm", nd=0),
+                 Target("chiller_K", 0.0, "Colder than free cooling can make", "K", "efficiency"),
+                 Target("power_per_1000", n["limit"], "Fan or pump power per 1,000 GPUs", "W", "efficiency", n["a"], 0)),
+        teaches="Thermal resistance: T_junction = T_coolant + Q × R. Liquid on the chip has the smallest R.",
+        purpose="Show, on one chip, why AI data centers are moving from air to liquid.",
+        lever="Cooling method, then just enough coolant flow",
+        hint="Compare the methods first. Then set the coolant as warm as the site can make without a compressor, "
+             "and turn the flow down until the junction is just inside its limit.",
+        lesson="Heat leaves the silicon through a chain of resistances, and the junction sits Q × R above the coolant. "
+               "Air has a low heat-transfer coefficient, so even a copper sink on a vapor chamber needs a lot of fan power, "
+               "and the hall air has to be made with chillers. A cold plate puts liquid millimetres from the die: the "
+               "resistance falls so far that 40 °C coolant is cold enough, and the pump power is tiny. More flow than needed "
+               "is wasted, because pump power grows with about the cube of the flow (Darcy-Weisbach).",
+        kind="bench", bench=dict(T_max=T_max, T_free=T_free, T_air=T_air),
+        passing=(dict(method="liquid", T_supply_C=T_free, flow_lpm=1.0),),
+        solution=(dict(method="liquid", T_supply_C=T_free, flow_lpm=n["flow"]),))
+
+
 _BUILD = dict(first_shift=_first_shift, heatwave=_heatwave, chiller_down=_chiller_down, price_spike=_price_spike,
-              not_a_drop=_not_a_drop, blackwell=_blackwell)
-VARIANTS = {k: [f(i) for i in range(3)] for k, f in _BUILD.items()}
+              not_a_drop=_not_a_drop, blackwell=_blackwell, triple_loop=_triple_loop, gpu500=_gpu500)
+# Every mission is one question with a one-sentence answer.
+QA = dict(
+    first_shift=("Does colder water keep servers safer, or does it only cost more?",
+                 "It only costs more: the servers are safe up to 27 °C, and warmer water shrinks the lift the compressors work against."),
+    heatwave=("With water for only part of the day, when should the plant spend it?",
+              "In the hottest hours: a dry cooler is cheap in cool air, and the tower's wet-bulb advantage is biggest in the afternoon."),
+    chiller_down=("A chiller fails before a heavy night run. How do three chillers do the work of four?",
+                  "Warm the water: each chiller gains capacity and efficiency when the lift is smaller."),
+    price_spike=("Evening prices triple. How do you cool the hall then without buying power then?",
+                 "Make the cooling early: charge the storage tank in the cheap hours and discharge it in the expensive ones."),
+    not_a_drop=("With no water at all on a 43 °C day, how do you keep the plant efficient?",
+                "Raise the water temperature and its rise, and move chiller work to the cooler hours with the tank."),
+    blackwell=("Why can liquid on the chip cool a GPU with warm water and no compressor?",
+               "The resistance from chip to coolant is so small that 40 °C coolant is cold enough, and outdoor air can make that."),
+    triple_loop=("How do you build a cooling plant that survives the failure of any one part?",
+                 "Split it into independent loops and size them so the loops left after one failure still carry the peak: N + 1."),
+    gpu500=("How would you cool a GPU that makes 500 W of heat?",
+            "With a cold plate on the die, coolant as warm as the site can make for free, and just enough flow."))
+VARIANTS = {k: [replace(f(i), question=QA[k][0], answer=QA[k][1]) for i in range(3)] for k, f in _BUILD.items()}
 ORDERS = [v[0] for v in VARIANTS.values()]
 WORK_ORDERS = {w.key: w for w in ORDERS}
 CONTRACTS = WORK_ORDERS      # older name
@@ -241,6 +348,8 @@ def run_order(order: WorkOrder, plans, until=24.0, dt=30.0):
     """Run a work order. plans[0] is used from midnight; plans[k] takes over at
     the k-th event. Locked settings are enforced on every plan."""
     plans = [replace(p, **order.locks, tank_cyclic=False) for p in plans]
+    built = {k: getattr(plans[0], k) for k in DESIGN_KEYS}      # hardware cannot be changed once the shift has begun
+    plans = [replace(p, **built) for p in plans]
     for k, (lo, hi) in order.limits.items():        # allowed range of a setting in this work order
         plans = [replace(p, **{k: min(hi, max(lo, getattr(p, k)))}) for p in plans]
     breaks = order.pauses[:len(plans) - 1]
@@ -266,3 +375,26 @@ def evaluate(order: WorkOrder, metrics: dict):
                          kind=t.kind, a_level=t.a_level, nd=t.nd))
     grade = "D" if not safe else "C" if not eff else "A" if top else "B"
     return grade, rows
+
+
+def run_bench(order: WorkOrder, settings: dict):
+    """Bench mission: solve the cooling of one GPU for the chosen design. Returns the metrics the
+    targets use, plus the full design and the same settings applied to every method."""
+    b = order.bench
+    v = dict(BENCH_START, **order.start)
+    v.update(settings or {})
+    v.update(order.locks)
+    c = chip_model.Chip(T_max=b["T_max"])
+    kw = dict(airflow_m3h=v["airflow_m3h"], coolant=v["coolant"], flow_lpm=v["flow_lpm"], T_supply_C=v["T_supply_C"],
+              T_air_C=b["T_air"])
+    d = chip_model.design(c, v["method"], **kw)
+    made_at = v["T_supply_C"] if d["liquid"] else b["T_air"] - PlantSettings().air_approach    # water the plant must make
+    return dict(T_junction=d["T_junction"], height_over_mm=d["height_over_mm"], power_per_1000=d["power"] * 1000,
+                chiller_K=max(0.0, b["T_free"] - made_at), design=d, settings=v, compare=chip_model.compare(c, **kw))
+
+
+def play(order: WorkOrder, steps):
+    """Metrics of a mission for a list of 'what the player changes at each stage'."""
+    if order.kind == "bench":
+        return run_bench(order, steps[0] if steps else {})
+    return run_order(order, plans_for(order, steps)).metrics
