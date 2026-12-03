@@ -48,7 +48,8 @@ from ui.art import ART, alert
 from ui.loops_view import loops_html
 from ui.draw_charts import draw_html
 from ui import bench_view as BV
-from coldfront.contracts import run_bench, BENCH_START
+from coldfront.contracts import run_bench, BENCH_START, solution_steps, play
+import json as _json
 from coldfront.chip import METHODS as CHIP_METHODS
 from coldfront.hydraulics import LIQUID_NAMES, freezing_point_C, glycol_penalty
 
@@ -129,6 +130,36 @@ def run_day(settings_items, climate, workload, tariff="retail"):
 @st.cache_data(show_spinner=False, max_entries=96)
 def run_wo(key, var, plans_items, until):
     return run_order(get_order(key, var), [PlantSettings(**dict(p)) for p in plans_items], until)
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def guide_eval(key, var, steps_json):
+    """Grade and objective rows of a mission for 'changes at each stage' (the walkthrough's live feedback)."""
+    o = get_order(key, var)
+    return evaluate(o, play(o, _json.loads(steps_json)))
+
+
+GUIDE_SLIDERS = dict(T_chws_C=("Water supply temperature [°C]", 6.0, 40.0, 1.0), dT_chw=("Water temperature rise [°C]", 4.0, 12.0, 1.0),
+                     tank_MWh=("Tank capacity [MWh of cooling]", 5.0, 60.0, 5.0), tank_rate_MW=("Tank rate [MW]", 1.0, 6.0, 0.5),
+                     price_charge=("Charge the tank at or below [$/MWh]", 40.0, 150.0, 5.0),
+                     price_discharge=("Discharge the tank at or above [$/MWh]", 40.0, 150.0, 5.0),
+                     train_pct=("Size of each loop [% of the design heat]", 25.0, 100.0, 5.0),
+                     T_supply_C=("Coolant supply temperature [°C]", 20.0, 45.0, 1.0), flow_lpm=("Coolant flow per GPU [L/min]", 0.2, 3.0, 0.1))
+GUIDE_RADIOS = dict(rejection=("Heat rejection", ["tower", "dry"], dict(tower="Cooling tower", dry="Dry cooler").get),
+                    trains=("Independent loops", [1, 2, 3], str),
+                    loop_fluid=("Liquid in the outdoor loop", ["water", "glycol"], lambda k: LIQUID_NAMES[k]),
+                    method=("Cooling method", list(CHIP_METHODS), lambda k: CHIP_METHODS[k]))
+
+
+def guide_widget(k, cur, wkey):
+    """The one control a walkthrough step is about. Returns its current value."""
+    if k in GUIDE_SLIDERS:
+        label, lo, hi, stp = GUIDE_SLIDERS[k]
+        return st.slider(label, lo, hi, min(hi, max(lo, float(cur))), stp, key=wkey, format="%.1f" if stp < 1 else "%.0f")
+    if k in GUIDE_RADIOS:
+        label, opts, fmt = GUIDE_RADIOS[k]
+        return st.radio(label, opts, opts.index(cur), format_func=fmt, key=wkey)
+    return st.toggle("Chilled-water storage tank", bool(cur), key=wkey)
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
@@ -426,6 +457,7 @@ def answer_html(o):
 
 
 def result_popup(o, grade, rows, fx, retry, give_up, rankup=None, day=None):
+    st.session_state["pop_graphs"] = False
     st.dialog(OUTCOME[grade][0].title(), width="large")(_result_popup)(o, grade, rows, fx, retry, give_up, rankup, day)
 
 
@@ -433,6 +465,22 @@ def _result_popup(o, grade, rows, fx, retry, give_up, rankup, day=None):
     """The moment the grade lands: what you got, why, and what to try next."""
     missed = [r for r in rows if not r["met"]]
     names = " ".join(r["target"].lower() for r in missed)
+    if day is not None and st.session_state.get("pop_graphs"):          # second page of the pop-up: the day, drawn
+        st.markdown(f'<span class="cf-mono">{"WHY IT WORKED" if grade in "AB" else "WHERE IT WENT WRONG"} · WATCH THE DAY DRAW</span>',
+                    unsafe_allow_html=True)
+        st.caption("The red dashed line is the limit. " + ("Watch how far below it the plant stays." if grade in "AB" else
+                   "Watch for the moment a line crosses it, or the red 'not removed' line leaves zero."))
+        st.iframe(draw_html(day), height=560)
+        c = st.columns(3)
+        c[0].button("Back to the result", width="stretch", icon=":material/arrow_back:", on_click=lambda: st.session_state.update(pop_graphs=False))
+        if grade in "CD":
+            if c[1].button("Walk me through the answer", width="stretch", type="primary", icon=":material/school:", key="popwalk2"):
+                give_up()
+                st.rerun()
+        if c[2].button("Try again", width="stretch", icon=":material/replay:", key="popretry2"):
+            retry()
+            st.rerun()
+        return
     if grade in "AB":
         kind, eyebrow, colr, title = "ok", f"GRADE {grade}", "#8FB39A", HEAD[grade]
     elif "freez" in names:
@@ -462,20 +510,20 @@ def _result_popup(o, grade, rows, fx, retry, give_up, rankup, day=None):
         what = "; ".join(f"<b>{r['target']}</b> was {_val(r, r['achieved'])}, and the limit is {_val(r, r['limit'])}" for r in missed)
         card(f"<b>What went wrong.</b> {what}.", "cf-alert" if grade == "D" else "cf-note")
         card(f"<b>Hint.</b> {o.hint}", "cf-learn")
-        with st.expander("I give up: show me the answer"):
-            st.markdown(answer_html(o), unsafe_allow_html=True)
-            if st.button("Play the answer for me", icon=":material/smart_display:", key="popgive"):
-                give_up()
-                st.rerun()
     if fx:
         chips = " ".join(f"<br>· <b>{x['label']}:</b> {x['text']}" for x in fx["items"][:3])
         card(f"<b>What your change did.</b> {fx['head']}{chips}", "cf-card")
-    if day is not None and st.toggle("See the graphs draw", key="popgraphs", help="Temperature, heat, power and cost, drawn from midnight to midnight."):
-        st.iframe(draw_html(day), height=560)
-    c = st.columns(2)
-    if c[0].button("See the details", width="stretch", type="primary" if grade in "AB" else "secondary", icon=":material/visibility:"):
+    c = st.columns(3)
+    if day is not None:
+        c[0].button("Next: see the graphs", width="stretch", type="primary", icon=":material/arrow_forward:",
+                    on_click=lambda: st.session_state.update(pop_graphs=True))
+    elif c[0].button("See the details", width="stretch", type="primary", icon=":material/visibility:"):
         st.rerun()
-    if c[1].button("Try again", width="stretch", type="primary" if grade in "CD" else "secondary", icon=":material/replay:"):
+    if grade in "CD":
+        if c[1].button("Walk me through the answer", width="stretch", icon=":material/school:", key="popwalk"):
+            give_up()
+            st.rerun()
+    if c[2].button("Try again", width="stretch", icon=":material/replay:"):
         retry()
         st.rerun()
     st.caption("Close this box to see the full result, the replay of the day and Ask the plant.")
@@ -672,7 +720,83 @@ elif view == "Missions":
                  f'font-size:25px;font-weight:600;line-height:1.25;color:#fff;margin:4px 0 6px 0">{o.question}</div>'
                  f'<span style="color:#B4BAC2">{o.purpose or o.teaches}</span>', "cf-card cf-learn")
 
-        if o.kind == "bench":                            # ---- design bench: one GPU
+        G = st.session_state.get("wo_guide_" + key)
+        if G and G["var"] != var:
+            G = None
+            st.session_state.pop("wo_guide_" + key, None)
+
+        def start_guide():
+            st.session_state["wo_guide_" + key] = dict(i=0, var=var, acc=[{} for _ in range(1 if o.kind == "bench" else len(pauses) + 1)])
+
+        if G:                                            # ---- the answer, one step at a time, done by the player
+            steps = solution_steps(o)
+            i = G["i"]
+            stp = steps[i]
+            k, target, stg = stp["key"], stp["value"], stp["stage"]
+            base = dict(BENCH_START) if o.kind == "bench" else dict(PlantSettings().__dict__)
+            base.update(o.start)
+            base.update(o.locks)
+            for a in G["acc"][:stg + 1]:
+                base.update(a)
+            when = "YOUR DESIGN" if o.kind == "bench" else ("BEFORE YOU START" if stg == 0 else f"AT THE {int(pauses[stg - 1]):02d}:{int(pauses[stg - 1] % 1 * 60):02d} PAUSE")
+            wkey = f"gd{key}{var}{i}"
+            dots = "".join(f'<span style="display:inline-block;width:26px;height:6px;border-radius:3px;margin-right:5px;background:'
+                           f'{"#8FB39A" if j < i else "#6FA8DC" if j == i else "#2A313B"}"></span>' for j in range(len(steps)))
+            st.markdown(f'<div style="margin:2px 0 10px 0">{dots}<span class="cf-mono" style="margin-left:8px">THE ANSWER · STEP {i + 1} OF {len(steps)}</span></div>',
+                        unsafe_allow_html=True)
+            gl, gr = st.columns([2.3, 1], gap="medium")
+            with gr.container(key="cf_ctl"):
+                st.markdown(step(str(i + 1), "Your move", "Set this control yourself. Next unlocks when it is right."), unsafe_allow_html=True)
+                if k is None:
+                    val, ok = None, True
+                    st.markdown('<div class="cf-mono">Nothing to set in this step.</div>', unsafe_allow_html=True)
+                else:
+                    val = guide_widget(k, base[k], wkey)
+                    ok = (val == target) if isinstance(target, (str, bool)) else abs(float(val) - float(target)) < 1e-6
+                    st.markdown(f'<div class="cf-mono" style="color:{"#8FB39A" if ok else "#D9A441"};margin:4px 0 10px 0">'
+                                f'{"✓ SET" if ok else "NOT YET"}</div>', unsafe_allow_html=True)
+
+                def nxt_step():
+                    if k is not None:
+                        G["acc"][stg][k] = target
+                    if i + 1 < len(steps):
+                        G["i"] = i + 1
+                        return
+                    st.session_state.pop("wo_guide_" + key, None)          # last step: run the whole answer
+                    st.session_state["wo_gave_up_" + key] = True
+                    plans.clear()
+                    if o.kind == "bench":
+                        plans.append({**BENCH_START, **o.start, **o.solution[0], **o.locks})
+                    else:
+                        plans.extend(dict(p.__dict__) for p in plans_for(o, o.solution))
+                last_one = i + 1 == len(steps)
+                st.button(("Run the full answer" if o.kind != "bench" else "See the finished design") if last_one else "Next step", type="primary",
+                          width="stretch", disabled=not ok, on_click=nxt_step, icon=":material/arrow_forward:")
+                if k is not None and not ok:
+                    st.button("Do it for me", width="stretch", icon=":material/auto_fix_high:",
+                              on_click=lambda: st.session_state.update({wkey: target}))
+                st.button("Leave the walkthrough", width="stretch", icon=":material/close:",
+                          on_click=lambda: st.session_state.pop("wo_guide_" + key, None))
+            with gl:
+                if stg > 0 and (i == 0 or steps[i - 1]["stage"] != stg):
+                    ev = [e for e in o.events if e.pause][stg - 1]
+                    card(alert("trip" if ev.kind in ("trip", "train") else dict(heat="heat", load="load").get(ev.kind, "price"),
+                               f"PAUSED AT {int(ev.t):02d}:{int(ev.t % 1 * 60):02d}", ev.title, ev.text, "#D9A441"), "cf-note cf-event")
+                do = "Change nothing" if k is None else SAY[k](target)
+                do = do[0].upper() + do[1:]
+                card(f'<span class="cf-mono" style="color:#6FA8DC">{when}</span>'
+                     f'<div style="font-family:\'Source Serif 4\',Georgia,serif;font-size:27px;font-weight:600;line-height:1.25;color:#fff;margin:6px 0 2px 0">{do}.</div>'
+                     + ('<span style="color:#8A929C">Use the control on the right. The objectives below respond as you move it.</span>' if k is not None and not ok else ""),
+                     "cf-card cf-learn")
+                if ok:
+                    card(f'<span class="cf-mono" style="color:#8FB39A">✓ BECAUSE</span><div style="font-size:18.5px;line-height:1.5;color:#E6E8EB;margin-top:4px">{stp["why"]}</div>', "cf-note")
+                live = [dict(a) for a in G["acc"]]
+                if k is not None:
+                    live[stg][k] = val
+                g_now, rows_now = guide_eval(key, var, _json.dumps(live, sort_keys=True))
+                card(targets_table(rows_now, so_far=True), "cf-card cf-targets")
+                st.caption("These are the objectives for the whole mission with every step so far applied, and nothing else changed.")
+        elif o.kind == "bench":                          # ---- design bench: one GPU
             b = o.bench
             done = bool(plans)
             if not done:
@@ -715,8 +839,7 @@ elif view == "Missions":
 
                 def give_up_b():
                     again_b()
-                    st.session_state["wo_gave_up_" + key] = True
-                    plans.append({**BENCH_START, **o.start, **o.solution[0], **o.locks})
+                    start_guide()
                 if not done:
                     st.button("Submit design", type="primary", width="stretch", on_click=lambda: plans.append(dict(v)), icon=":material/check:")
                     st.button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
@@ -737,7 +860,7 @@ elif view == "Missions":
                     card(outcome_html(grade) + f'<div style="margin-top:10px;color:#B4BAC2">{VERDICT[grade]}</div>'
                          + (f'<div style="margin-top:10px"><span class="cf-mono">THE ANSWER</span><br>{o.answer}</div>' if grade in "AB" else ""), "cf-card cf-gradecard")
                     if st.session_state.get("wo_gave_up_" + key):
-                        card("<b>This was the reference answer, shown for you.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one yourself.", "cf-note")
+                        card("<b>This is the reference answer you just built step by step.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one alone.", "cf-note")
                 else:
                     card(f'<span class="from"><i></i>INCOMING · {o.client.upper()}</span><div class="cf-brief">{o.brief}</div>', "cf-card cf-job cf-tx")
                 card(targets_table(rows, so_far=not done), "cf-card cf-targets")
@@ -751,9 +874,7 @@ elif view == "Missions":
                     card(f"<b>Why it worked.</b> {o.lesson}", "cf-note")
                 elif done:
                     card(f"<b>Hint.</b> {o.hint}", "cf-learn")
-                    with st.expander("I give up: show me the answer"):
-                        st.markdown(answer_html(o), unsafe_allow_html=True)
-                        st.button("Show the answer for me", icon=":material/smart_display:", on_click=give_up_b, key="pggive")
+                    st.button("Walk me through the answer, step by step", icon=":material/school:", on_click=give_up_b, key="pggive")
                 with st.expander("What do these words mean?"):
                     st.markdown("**Thermal resistance R** = kelvin of temperature rise per watt of heat. Resistances in a row add up.  \n"
                                 "**Fourier's law** = heat conducted through a layer: R = thickness ÷ (conductivity × area).  \n"
@@ -876,22 +997,20 @@ elif view == "Missions":
                     st.session_state["wo_try_" + key] = tries + 1
                     st.session_state["wo_gave_up_" + key] = False
                     plans.clear()
-                def give_up():                     # load the reference answer and run it
+                def give_up():                     # start the step-by-step answer
                     again()
-                    full = [dict(p.__dict__) for p in plans_for(o, o.solution)]
-                    st.session_state["wo_gave_up_" + key] = True
-                    plans.extend({k: x for k, x in f.items() if k in plans_keys} for f in full)
-                plans_keys = set(day.settings.__dict__) if not plans else set(plans[0])
+                    start_guide()
                 c[0].button("Try again", type="primary" if grade in "CD" else "secondary", width="stretch", on_click=again)
                 if grade in "CD":
                     h1, h2 = st.columns(2)
                     with h1.expander("Hint"):
                         st.write(o.hint)
-                    with h2.expander("I give up: show me the answer"):
-                        st.markdown(answer_html(o), unsafe_allow_html=True)
-                        st.button("Play the answer for me", icon=":material/smart_display:", on_click=give_up, key="pggive")
+                    h2.button("Walk me through the answer, step by step", icon=":material/school:", on_click=give_up, key="pggive", width="stretch")
                 elif st.session_state.get("wo_gave_up_" + key):
-                    card("<b>This was the reference answer, played for you.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one yourself.", "cf-note")
+                    card("<b>This is the reference answer you just built step by step.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one alone.", "cf-note")
+                    ghost = run_wo(key, var, tuple(freeze(p) for p in last), 24.0) if last and len(last) == len(pauses) + 1 else None
+                    H("The answer, drawn" + (" over your last attempt" if ghost is not None else ""))
+                    st.iframe(draw_html(day, ghost=ghost), height=560)
                 nxt = ORDERS[(ORDERS.index(WORK_ORDERS[key]) + 1) % len(ORDERS)]
                 c[1].button("New numbers", width="stretch", on_click=new_numbers, key="nn1",
                             help="Same problem with different numbers. There are three sets.")

@@ -231,3 +231,17 @@ def test_independent_loops_survive_one_failure():
     assert three["energy_balance_err_pct"] < 0.05 and one["energy_balance_err_pct"] < 0.05
     assert one["freeze_K"] > 5 and three["freeze_K"] == 0 and three["installed_pct"] == 120
     assert three["pue"] > run(trains=3, train_pct=40.0)["pue"]                    # glycol costs pump power
+
+
+def test_every_answer_step_has_a_reason():
+    """The step-by-step answer of every problem set earns an A when replayed, and each step says why."""
+    from coldfront import contracts as C
+    for key, variants in C.VARIANTS.items():
+        for o in variants:
+            steps = C.solution_steps(o)
+            assert all(len(s["why"]) > 20 for s in steps), key
+            stages = [{} for _ in range(max(s["stage"] for s in steps) + 1)]
+            for s in steps:
+                if s["key"]:
+                    stages[s["stage"]][s["key"]] = s["value"]
+            assert C.evaluate(o, C.play(o, stages))[0] == "A", key

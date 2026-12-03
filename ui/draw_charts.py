@@ -34,8 +34,16 @@ def _panels(day):
     ])
 
 
-def draw_html(day, seconds=7):
-    return _T.replace("__D__", json.dumps(_panels(day))).replace("__S__", str(seconds))
+def draw_html(day, seconds=7, ghost=None):
+    """ghost: another run of the same day (an earlier attempt), drawn as faint lines behind this one."""
+    d = _panels(day)
+    if ghost is not None:
+        for p, q in zip(d["panels"], _panels(ghost)["panels"]):
+            for a, b in zip(p["series"], q["series"]):
+                if a["name"] == b["name"] and not a.get("dash"):
+                    a["g"] = b["y"]
+    d["ghost"] = ghost is not None
+    return _T.replace("__D__", json.dumps(d)).replace("__S__", str(seconds))
 
 
 _T = r"""<!doctype html><html><head><meta charset="utf-8"><style>
@@ -47,16 +55,18 @@ html,body{margin:0;background:transparent;overflow:hidden;color-scheme:dark;font
 button:hover{border-color:#6FA8DC} #clock{font-family:'IBM Plex Mono',monospace;font-size:20px;color:#6FA8DC} #note{font-size:12.5px;color:#8A929C}
 text{font-family:'IBM Plex Mono',monospace;font-size:10px;fill:#8A929C}
 </style></head><body><div id="w"><div id="bar"><button id="re">▶ Draw again</button><button id="sk">Show all</button><span id="clock">00:00</span>
-<span id="note">The lines are drawn from midnight to midnight. Move the mouse over a graph to read any point.</span></div><div id="g"></div></div>
+<span id="note">The lines are drawn from midnight to midnight. Move the mouse over a graph to read any point.</span><span id="gn" style="font-size:12.5px;color:#D9A441"></span></div><div id="g"></div></div>
 <script>
 const D=__D__, SEC=__S__, W=520, H=190, L=44, R=10, T=8, B=22, n=D.t.length, NS="http://www.w3.org/2000/svg";
 const X=h=>L+(W-L-R)*h/24, hh=h=>String(Math.floor(h)).padStart(2,"0")+":"+String(Math.round(h%1*60)%60).padStart(2,"0");
-const P=D.panels.map((p,pi)=>{ const all=p.series.flatMap(s=>s.y).filter(v=>v!==null); let lo=Math.min(0,...all), hi=Math.max(...all); if(p.unit==="°C"){lo=Math.min(...all)-2;} hi+= (hi-lo)*0.08||1;
+const P=D.panels.map((p,pi)=>{ const all=p.series.flatMap(s=>s.y.concat(s.g||[])).filter(v=>v!==null); let lo=Math.min(0,...all), hi=Math.max(...all); if(p.unit==="°C"){lo=Math.min(...all)-2;} hi+= (hi-lo)*0.08||1;
   const Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo)); const d=document.createElement("div"); d.className="p";
   let s=`<div class="h">${p.title}</div><div class="lg" id="lg${pi}"></div><svg viewBox="0 0 ${W} ${H}" width="100%"><defs><clipPath id="c${pi}"><rect id="cr${pi}" x="0" y="0" width="0" height="${H}"/></clipPath></defs>`;
   for(let k=0;k<=4;k++){ const v=lo+(hi-lo)*k/4, y=Y(v); s+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="#20262E"/><text x="${L-6}" y="${y+3}" text-anchor="end">${p.unit==="$"?Math.round(v).toLocaleString():v.toFixed(p.nd>1?1:0)}</text>`; }
   for(let h=0;h<=24;h+=6) s+=`<text x="${X(h)}" y="${H-6}" text-anchor="${h===24?"end":"middle"}">${String(h).padStart(2,"0")}:00</text>`;
   D.events.forEach(e=>{ s+=`<line x1="${X(e.t)}" x2="${X(e.t)}" y1="${T}" y2="${H-B}" stroke="#E06A50" stroke-dasharray="3 4" opacity=".8"/>`; });
+  p.series.forEach(q=>{ if(!q.g) return; let dd="", pen=false; q.g.forEach((v,i)=>{ if(v===null){pen=false;return;} dd+=(pen?"L":"M")+X(D.t[i]).toFixed(1)+" "+Y(v).toFixed(1); pen=true; });
+    s+=`<path d="${dd}" fill="none" stroke="${q.color}" stroke-width="1.6" stroke-dasharray="2 4" opacity=".55"/>`; });
   s+=`<g clip-path="url(#c${pi})">`;
   p.series.forEach(q=>{ let dd="", pen=false; q.y.forEach((v,i)=>{ if(v===null){pen=false;return;} dd+=(pen?"L":"M")+X(D.t[i]).toFixed(1)+" "+Y(v).toFixed(1); pen=true; });
     s+=`<path d="${dd}" fill="none" stroke="${q.color}" stroke-width="${q.dash?1.4:2.2}" ${q.dash?'stroke-dasharray="5 4"':''} stroke-linejoin="round"/>`; });
@@ -69,6 +79,7 @@ function show(f){ const i=Math.min(n-1,Math.max(0,Math.round(f))), h=D.t[i];
       if(v===null){c.setAttribute("opacity",0);} else {c.setAttribute("opacity",1);c.setAttribute("cx",X(h));c.setAttribute("cy",Y(v));}
       return `<span><i style="background:${q.color}"></i>${q.name} <b>${v===null?"off":(p.unit==="$"?Math.round(v).toLocaleString():v.toFixed(p.nd))}</b></span>`; }).join(""); }); }
 function reveal(f){ P.forEach(({pi})=>document.getElementById("cr"+pi).setAttribute("width", f>=n-1?W:X(D.t[Math.floor(f)])+ (X(D.t[Math.min(n-1,Math.floor(f)+1)])-X(D.t[Math.floor(f)]))*(f%1))); }
+if(D.ghost) document.getElementById("gn").textContent="Dotted lines: your last attempt.";
 let raf=0, done=false;
 function play(){ cancelAnimationFrame(raf); done=false; const t0=performance.now();
   (function step(now){ const f=Math.min(n-1,(now-t0)/(SEC*1000)*(n-1)); reveal(f); show(f); if(f<n-1) raf=requestAnimationFrame(step); else done=true; })(t0); }

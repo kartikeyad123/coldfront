@@ -398,3 +398,54 @@ def play(order: WorkOrder, steps):
     if order.kind == "bench":
         return run_bench(order, steps[0] if steps else {})
     return run_order(order, plans_for(order, steps)).metrics
+
+
+# ------------------------------------------------------------------ the answer, one step at a time
+# Why each step of a reference answer is taken. Keys: (mission, setting), (mission, setting, value)
+# for a setting used twice, or (mission, None, stage) for a stage where nothing is changed.
+WHY = {
+    ("first_shift", "T_chws_C"): "The servers get the water plus 8 K, so 17 °C water still keeps them under 27 °C. Warmer water means a "
+                                 "smaller lift, and the compressors do less work.",
+    ("heatwave", "rejection", "dry"): "The night air is cool, so a dry cooler costs little now. It saves the water permit for later.",
+    ("heatwave", "T_chws_C"): "This is the warmest water the client's air handlers allow. Warmer water, smaller lift.",
+    ("heatwave", "dT_chw"): "A wider rise carries the same heat with less flow, so the pumps use less power.",
+    ("heatwave", "rejection", "tower"): "The heatwave is here. Spend the saved water now: the tower cools toward the wet-bulb "
+                                        "temperature, far below the air temperature.",
+    ("chiller_down", None, 0): "Nothing is wrong yet. The plant runs as built until the chiller trips.",
+    ("chiller_down", "T_chws_C"): "Warmer water gives each remaining chiller more capacity and a better COP. Three now do the work of four.",
+    ("price_spike", "price_charge"): "Charging whenever power costs this or less fills the tank in the cheap night hours.",
+    ("price_spike", None, 1): "The tank is full. It discharges by itself through the expensive evening.",
+    ("not_a_drop", "T_chws_C"): "The warmest water the servers allow. Dry coolers run hot condensers, so every kelvin of lift counts.",
+    ("not_a_drop", "dT_chw"): "A wider rise carries the same heat with less flow, so the pumps use less power.",
+    ("not_a_drop", "tank"): "With no water, the only place left to move work is in time. A tank lets the chillers work at night.",
+    ("not_a_drop", "tank_MWh"): "Big enough to carry the afternoon peak.",
+    ("not_a_drop", "tank_rate_MW"): "Fast enough to take a large share of the load off the chillers when it matters.",
+    ("not_a_drop", "price_charge"): "Charge in the cheap hours, which are also the cool hours: the chillers are at their best then.",
+    ("not_a_drop", "price_discharge"): "Discharge when power is dear and the air is hottest, so the chillers can ease off.",
+    ("blackwell", "T_chws_C"): "Cold plates accept coolant up to 40 °C. At this temperature the tower alone can cool the loop, so the compressors stop.",
+    ("triple_loop", "trains"): "One loop is a single point of failure. With three, losing one still leaves two.",
+    ("triple_loop", "train_pct"): "Two loops of this size together carry just more than the peak heat. That is N + 1 with the least hardware.",
+    ("triple_loop", "loop_fluid", "glycol"): "The coldest air today is below 0 °C. Water in the outdoor pipes would freeze.",
+    ("triple_loop", "loop_fluid", "water"): "It never freezes here, and glycol would cost extra pump power.",
+    ("triple_loop", "dT_chw"): "A wider rise needs less flow. That wins back pump power.",
+    ("triple_loop", "T_chws_C"): "Warm loop water keeps heat flowing downhill to the outdoors, with no compressor.",
+    ("triple_loop", None, 1): "Nothing to do. The two loops that are left carry the whole load: the design did the work.",
+    ("gpu500", "method"): "Air cannot do it cheaply: its heat-transfer coefficient is low. Liquid on the die has far less thermal resistance.",
+    ("gpu500", "T_supply_C"): "The warmest coolant the site makes with no compressor. Any colder and the chillers must run.",
+    ("gpu500", "flow_lpm"): "Just enough flow to hold the junction limit. More is wasted: pump power grows with about the cube of the flow.",
+}
+
+
+def solution_steps(order: WorkOrder):
+    """The reference answer as single steps: dict(stage, key, value, why). A stage with nothing to
+    change gives one step with key None."""
+    n = 1 if order.kind == "bench" else len(order.pauses) + 1
+    sol = list(order.solution) + [{}] * (n - len(order.solution))
+    out = []
+    for i, change in enumerate(sol[:n]):
+        if not change:
+            out.append(dict(stage=i, key=None, value=None, why=WHY.get((order.key, None, i), "Nothing needs to change here.")))
+        for k, v in change.items():
+            why = WHY.get((order.key, k, v)) or WHY.get((order.key, k)) or order.teaches
+            out.append(dict(stage=i, key=k, value=v, why=why))
+    return out
