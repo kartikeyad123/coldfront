@@ -33,9 +33,9 @@ HOME = [
 BRIEF = [
     dict(css=".cf-mcard .q", title="The question",
          text="Every mission is one day at a client's site. This card says what you must achieve."),
-    dict(css=".cf-mcard .cf-objs", title="What earns a good grade",
+    dict(css=".cf-gauges", title="What earns a good grade",
          text="Each target has a limit. Stay inside every limit to pass. PUE is total power divided by computer power, so lower is better."),
-    dict(css=".st-key-cf_ctl", title="These four buttons are your controls",
+    dict(css=".st-key-cf_ctl", title="This is your console",
          text="Each one opens a panel for part of the plant: water temperature, chillers, tower or dry cooler, storage tank. For now, leave them as they are."),
     dict(button="Start mission", title="Run the day",
          text="Press Start mission. The model simulates 24 hours in a second and shows you what happened.", last="Got it"),

@@ -120,6 +120,29 @@ div[data-testid="stPopover"] button, .stButton button { border:1px solid #2A313B
 .cf-mcard hr { border:0; border-top:1px solid #2A313B; margin:18px 0 14px 0; }
 .cf-panel-h { font-family:'IBM Plex Mono',monospace; font-size:12px; letter-spacing:3px; color:#8A929C; margin:2px 0 10px 0; }
 .st-key-cf_ctl { border:1px solid #2A313B; border-radius:8px; padding:18px 18px 14px; background:#11151B; }
+.cf-gauges { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 12px 0; }
+.cf-dial { flex:1 1 150px; max-width:230px; text-align:center; border:1px solid #2A313B; border-radius:8px; padding:10px 10px 10px; background:radial-gradient(circle at 50% 30%,#1A212B 0%,#10141A 75%); }
+.cf-dial.bad { border-color:#7a3329; box-shadow:0 0 14px rgba(224,106,80,.25) inset; } .cf-dial.ok { border-color:#33503f; }
+.cf-dial .k { font-family:'IBM Plex Mono',monospace; font-size:10.5px; letter-spacing:2px; color:#8A929C; }
+.cf-dial .v { font-family:'IBM Plex Mono',monospace; font-size:22px; margin-top:-6px; } .cf-dial .v small { font-size:13px; color:#8A929C; }
+.cf-dial .t { font-size:13.5px; color:#D5D9DE; } .cf-dial .s { font-size:11.5px; color:#8A929C; font-family:'IBM Plex Mono',monospace; }
+.cf-needle { transition:all .6s cubic-bezier(.3,1.4,.5,1); } .cf-blink { animation:cfblink 1s infinite; }
+.cf-clock { display:flex; align-items:center; gap:14px; margin-left:auto; } .cf-clock .now { font-family:'IBM Plex Mono',monospace; font-size:30px; color:#6FA8DC; letter-spacing:1px; }
+.cf-qstrip { border-left:3px solid #6FA8DC; padding:4px 0 4px 14px; margin:0 0 12px 0; } .cf-qstrip b { font-family:'Source Serif 4',Georgia,serif; font-size:20px; color:#fff; font-weight:600; }
+.cf-bank { font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:2.5px; color:#6FA8DC; border-bottom:1px solid #2A313B; padding:10px 0 5px 0; margin:6px 0 8px 0; }
+.cf-bank:before { content:"● "; color:#8FB39A; font-size:9px; }
+/* the console: sliders become levers, toggles become switches */
+.st-key-cf_ctl { background:linear-gradient(180deg,#151A21 0%,#0F1318 100%); box-shadow:0 0 0 1px #0b0e12 inset, 0 8px 24px rgba(0,0,0,.35); }
+.st-key-cf_ctl [data-testid="stSlider"] div[data-rac]:has(> div > input[type="range"]) { width:16px !important; height:32px !important; border-radius:4px !important;
+  background:linear-gradient(90deg,#7C8591 0%,#EEF0F2 45%,#7C8591 100%) !important; border:1px solid #0E1116 !important; box-shadow:0 3px 8px rgba(0,0,0,.65) !important; cursor:grab; }
+.st-key-cf_ctl [data-testid="stSlider"] div[data-rac]:has(> div > input[type="range"]):active { cursor:grabbing; background:linear-gradient(90deg,#6FA8DC,#d9e9f8,#6FA8DC) !important; }
+.st-key-cf_ctl [data-testid="stSlider"] [role="group"] > div[data-rac] { height:10px !important; border-radius:5px !important; background:#0B0E12 !important; box-shadow:0 0 0 1px #2A313B inset; }
+.st-key-cf_ctl [data-testid="stSlider"] [role="group"] > div[data-rac] > div:first-child { height:10px !important; border-radius:5px !important; }
+.st-key-cf_ctl [data-testid="stSlider"] { padding:2px 8px 4px 8px; }
+.st-key-cf_ctl [data-testid="stSlider"] [role="group"] { margin-top:14px; }
+.st-key-cf_ctl [data-testid="stSliderThumbValue"] p { font-family:'IBM Plex Mono',monospace !important; font-size:15px !important; color:#6FA8DC !important; }
+.st-key-cf_ctl label p { font-size:13.5px !important; color:#B4BAC2 !important; }
+.st-key-cf_ctl [data-testid="stCheckbox"] label > div:first-child, .st-key-cf_ctl [data-testid="stToggle"] label > div:first-child { transform:scale(1.25); transform-origin:left center; margin-right:8px; }
 /* drawings size themselves; the Streamlit wrappers follow them (never set heights on wrappers from script: React reuses those nodes) */
 div[data-testid="stElementContainer"]:not([height="0px"]):has(> iframe) { height:auto !important; flex:0 0 auto !important; }
 </style>

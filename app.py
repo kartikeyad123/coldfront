@@ -48,6 +48,7 @@ from ui.art import ART, alert
 from ui.loops_view import loops_html
 from ui.draw_charts import draw_html
 from ui import bench_view as BV
+from ui.console import gauges_html, clock_html
 from coldfront.contracts import run_bench, BENCH_START, solution_steps, play
 import json as _json
 from coldfront.chip import METHODS as CHIP_METHODS
@@ -128,8 +129,64 @@ def run_day(settings_items, climate, workload, tariff="retail"):
 
 
 @st.cache_data(show_spinner=False, max_entries=96)
-def run_wo(key, var, plans_items, until):
-    return run_order(get_order(key, var), [PlantSettings(**dict(p)) for p in plans_items], until)
+def run_wo(key, var, plans_items, until, breaks=None):
+    """breaks: the times at which plans[1:] take over (None = at the mission's events)."""
+    return run_order(get_order(key, var), [PlantSettings(**dict(p)) for p in plans_items], until, breaks=breaks)
+
+
+def console(pf, o, cur, started, loops=False):
+    """The operator's desk: every control of the mission laid out at once. Returns the settings as set.
+    Hardware (tank, loops) can only be chosen before the shift starts."""
+    v = dict(cur)
+    L, lim = o.locks, o.limits
+    bank = lambda name: st.markdown(f'<div class="cf-bank">{name}</div>', unsafe_allow_html=True)
+    fixed = lambda text: st.markdown(f'<div class="cf-mono" style="margin:2px 0 8px 0">🔒 {text}</div>', unsafe_allow_html=True)
+    bank("CHILLED WATER")
+    lo, hi = lim.get("T_chws_C", (6.0, 20.0 if cur["rack_cooling"] == "air" else 40.0))
+    if "T_chws_C" in L:
+        fixed(f"Supply temperature fixed at {L['T_chws_C']:g} °C")
+    else:
+        v["T_chws_C"] = st.slider("Supply temperature [°C]", lo, hi, max(lo, min(float(cur["T_chws_C"]), hi)), 0.5, key=pf + "chws", format="%.1f")
+    if "dT_chw" in L:
+        fixed(f"Temperature rise fixed at {L['dT_chw']:g} °C")
+    else:
+        v["dT_chw"] = st.slider("Temperature rise in the hall [°C]", 4.0, 12.0, float(cur["dT_chw"]), 0.5, key=pf + "dt", format="%.1f")
+    bank("CHILLERS")
+    if "n_chillers" in L:
+        fixed(f"{L['n_chillers']} chillers available")
+    else:
+        v["n_chillers"] = st.slider("Chillers switched in", 1, 4, int(cur["n_chillers"]), key=pf + "n")
+    bank("HEAT REJECTION")
+    if "rejection" in L:
+        fixed("Cooling tower" if L["rejection"] == "tower" else "Dry cooler (no water)")
+    else:
+        v["rejection"] = st.radio("Reject heat with", ["tower", "dry"], ["tower", "dry"].index(cur["rejection"]), horizontal=True,
+                                  format_func=lambda k: "Cooling tower" if k == "tower" else "Dry cooler", key=pf + "rej")
+    v["free_cooling"] = st.toggle("Free cooling", bool(cur["free_cooling"]), key=pf + "fc")
+    bank("STORAGE TANK")
+    if "tank" in L:
+        fixed("Tank installed" if L["tank"] else "No tank on this site")
+    else:
+        v["tank"] = st.toggle("Tank installed", bool(cur["tank"]), key=pf + "tk", disabled=started,
+                              help="Hardware: choose before the shift starts.")
+    if v["tank"]:
+        if not started and "tank_MWh" not in L:
+            v["tank_MWh"] = st.slider("Capacity [MWh of cooling]", 5.0, 60.0, float(cur["tank_MWh"]), 5.0, key=pf + "tkc")
+        if not started and "tank_rate_MW" not in L:
+            v["tank_rate_MW"] = st.slider("Largest charge or discharge [MW]", 1.0, 8.0, float(cur["tank_rate_MW"]), 0.5, key=pf + "tkr")
+        v["price_charge"] = st.slider("Charge at or below [$/MWh]", 10.0, 120.0, float(cur["price_charge"]), 5.0, key=pf + "pc")
+        v["price_discharge"] = st.slider("Discharge at or above [$/MWh]", 20.0, 300.0, float(cur["price_discharge"]), 5.0, key=pf + "pd")
+    if loops:
+        bank("COOLING LOOPS · HARDWARE")
+        v["trains"] = st.radio("Independent loops", [1, 2, 3], [1, 2, 3].index(int(cur["trains"])), horizontal=True, key=pf + "tr", disabled=started)
+        v["train_pct"] = st.slider("Size of each loop [% of design heat]", 25.0, 100.0, float(cur["train_pct"]), 5.0, key=pf + "tp",
+                                   format="%.0f", disabled=started)
+        st.markdown(f'<div class="cf-mono">Installed {v["trains"] * v["train_pct"]:.0f} % · with one loop out '
+                    f'{max(0, v["trains"] - 1) * v["train_pct"]:.0f} %</div>', unsafe_allow_html=True)
+        v["loop_fluid"] = st.radio("Liquid in the outdoor loop", ["water", "glycol"], ["water", "glycol"].index(cur["loop_fluid"]),
+                                   format_func=lambda k: f"{LIQUID_NAMES[k]} (freezes at {freezing_point_C(k):.0f} °C)", key=pf + "lf", disabled=started)
+    v.update(L)
+    return v
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -662,22 +719,32 @@ elif view == "Missions":
         last = st.session_state.get("wo_last_" + key)        # the plans of the previous attempt
         tries = st.session_state.setdefault("wo_try_" + key, 0)
 
+        brk = st.session_state.setdefault("wo_brk_" + key, [])      # clock times at which plans[1:] took over
+        tnow = float(st.session_state.get("wo_t_" + key, 0.0))      # the shift clock, hours
+
+        def rewind():
+            plans.clear()
+            brk.clear()
+            st.session_state["wo_t_" + key] = 0.0
+
         def new_numbers():
             st.session_state["wo_var_" + key] = (var + 1) % len(SETS)
             st.session_state.pop("wo_prev_" + key, None)
             st.session_state.pop("wo_last_" + key, None)
-            plans.clear()
+            rewind()
 
         def reset_plant():
             st.session_state.pop("wo_last_" + key, None)
             st.session_state["wo_try_" + key] = tries + 1
+            rewind()
         pauses = o.pauses
-        stage = len(plans)
-        finished = stage > len(pauses)
-        names = ["BRIEFING"] + [f"EVENT {int(t):02d}:{int(t % 1 * 60):02d}" for t in pauses] + ["DEBRIEF"]
-        now = len(names) - 1 if finished else stage
-        stage_html = "".join('<span class="%s">%s</span>' % ("done" if k < now else "now" if k == now else "", ("✓ " if k < now else "") + n)
-                             for k, n in enumerate(names))
+        if o.kind == "bench":
+            finished = bool(plans)
+            stage_html = '<div class="cf-stages">' + "".join('<span class="%s">%s</span>' % (c, n) for c, n in
+                                                             (("done" if finished else "now", "DESIGN"), ("now" if finished else "", "DEBRIEF"))) + "</div>"
+        else:
+            finished = bool(plans) and tnow >= 24.0 - 1e-9
+            stage_html = clock_html(tnow, pauses, finished)
         top = st.columns([6, 1])
         top[0].markdown(
             f'<div class="cf-hero"><svg viewBox="0 0 140 90" width="96" style="flex:none">{ART[o.key]}</svg>'
@@ -686,10 +753,9 @@ elif view == "Missions":
             + ('<span class="cf-chip">One GPU · 500 W · 2U server</span>' if o.kind == "bench" else
                f'<span class="cf-chip">{CLIMATES[o.climate].label}</span><span class="cf-chip">{WORKLOADS[o.workload].label}</span>')
             + f'<span class="cf-chip">SET {SETS[var]}</span></div>'
-            f'<div class="cf-stages">{stage_html}</div></div>',
+            f'{stage_html}</div>',
             unsafe_allow_html=True)
         top[1].button("All missions", width="stretch", on_click=go, args=("Missions",), kwargs=dict(wo_key=None), icon=":material/grid_view:")
-        until = 24.0 if finished or stage == 0 else pauses[stage - 1]
 
         def targets_table(rows=None, so_far=False):
             h = f'<div class="cf-mono" style="margin-bottom:10px">{"OBJECTIVES · STATUS SO FAR" if so_far else "OBJECTIVES"}</div><div class="cf-objs">'
@@ -720,11 +786,11 @@ elif view == "Missions":
                  f'font-size:25px;font-weight:600;line-height:1.25;color:#fff;margin:4px 0 6px 0">{o.question}</div>'
                  f'<span style="color:#B4BAC2">{o.purpose or o.teaches}</span>', "cf-card cf-learn")
 
-        def mission_card(rows=None, so_far=False):
+        def mission_card(rows=None, so_far=False, objectives=True):
             """One card: the question, the job in a sentence, and what it takes to win."""
             card(f'<div class="eb">YOUR MISSION · FROM {o.client.upper()}</div><div class="q">{o.question}</div><div class="b">{o.brief}</div>'
-                 + ('<div class="warn">⚠ EXPECT AN EVENT MID-SHIFT · THE DAY WILL PAUSE FOR YOU</div>' if o.events else "")
-                 + "<hr>" + targets_table(rows, so_far=so_far).replace(">OBJECTIVES<", ">TO WIN<"), "cf-mcard")
+                 + ('<div class="warn">⚠ EXPECT AN EVENT MID-SHIFT · THE CLOCK WILL STOP FOR YOU</div>' if o.events else "")
+                 + ("<hr>" + targets_table(rows, so_far=so_far).replace(">OBJECTIVES<", ">TO WIN<") if objectives else ""), "cf-mcard")
 
         def extras(hint=True):
             """The reading, folded away: open only what you want."""
@@ -808,6 +874,9 @@ elif view == "Missions":
                         plans.append({**BENCH_START, **o.start, **o.solution[0], **o.locks})
                     else:
                         plans.extend(dict(p.__dict__) for p in plans_for(o, o.solution))
+                        brk.clear()
+                        brk.extend(pauses)
+                        st.session_state["wo_t_" + key] = 24.0
                 last_one = i + 1 == len(steps)
                 st.button(("Run the full answer" if o.kind != "bench" else "See the finished design") if last_one else "Next step", type="primary",
                           width="stretch", disabled=not ok, on_click=nxt_step, icon=":material/arrow_forward:")
@@ -917,53 +986,76 @@ elif view == "Missions":
                     st.session_state["wo_pop_" + key] = attempt
                     FX.fire(dict(A="gold", B="win", C="meh", D="fail")[grade], f"{key}-{var}-{tries}-r", SND)
                     result_popup(o, grade, rows, None, again_b, give_up_b)
-        elif stage == 0:                                 # ---- briefing
-            jl, jr = st.columns([2.2, 1], gap="medium")
-            with jl:
-                mission_card()
-            with jr.container(key="cf_ctl"):
-                st.markdown('<div class="cf-panel-h">YOUR CONTROLS</div>', unsafe_allow_html=True)
-                v = settings_toolbar(f"wo{key}{var}t{tries}s0", o.locks, dict(o.start, **last[0]) if last else o.start, o.limits, vertical=True,
-                                     loops=LOOPS, tips=False)
-                st.button("Start mission", type="primary", width="stretch", on_click=lambda: plans.append(v), icon=":material/play_arrow:")
-                fixed = [LOCK_NAMES[k] for k in o.locks if k in LOCK_NAMES]
-                st.caption(("Your last attempt's settings are loaded. " if last else "")
-                           + ("Fixed in this mission: " + ", ".join(fixed) + "." if fixed else ""))
-                b2 = st.columns(2)
-                b2[0].button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
+        elif not finished:                               # ---- control room: set the levers, run the clock
+            started = bool(plans)
+            if started:
+                cur = dict(plans[-1])
+            else:
+                cur = dict(PlantSettings().__dict__)
+                cur.update(o.start)
+                if last:
+                    cur.update(last[0])
+            cur.update(o.locks)
+            at_event = started and any(abs(tnow - t) < 1e-9 for t in pauses)
+            day = run_wo(key, var, tuple(freeze(p) for p in (plans if started else [cur])), tnow if started else 0.5, tuple(brk))
+            rows_now = evaluate(o, day.metrics)[1] if started else None
+            if at_event:
+                ev = next(e for e in o.events if e.pause and abs(e.t - tnow) < 1e-9)
+                bad = ev.kind in ("trip", "train")
+                card(alert("trip" if bad else dict(heat="heat", load="load").get(ev.kind, "price"),
+                           f"{'⚠ ' if bad else ''}CLOCK STOPPED AT {int(ev.t):02d}:{int(ev.t % 1 * 60):02d}", ev.title, ev.text,
+                           "#E5574B" if bad else "#D9A441"), ("cf-alert" if bad else "cf-note") + " cf-event")
+                FX.fire("alarm" if bad else "notice", f"{key}-{var}-{tries}-p{tnow}", SND)
+            cl, cr = st.columns([2.7, 1], gap="medium")
+            with cr.container(key="cf_ctl"):
+                st.markdown('<div class="cf-panel-h">OPERATOR CONSOLE</div>', unsafe_allow_html=True)
+                run_box = st.container()
+                v = console(f"cr{key}{var}t{tries}", o, cur, started, LOOPS)
+                st.session_state["wo_v_" + key] = v
+
+                def run_to(hours=None):
+                    """Apply the levers from the present moment, then run the clock: by some hours, or to the next event."""
+                    t0 = float(st.session_state.get("wo_t_" + key, 0.0))
+                    now_v = dict(st.session_state["wo_v_" + key])
+                    if not plans:
+                        plans.append(now_v)
+                    elif now_v != plans[-1]:
+                        plans.append(now_v)
+                        brk.append(t0)
+                    stop = min([t for t in pauses if t > t0 + 1e-9] + [24.0])
+                    st.session_state["wo_from_" + key] = t0
+                    st.session_state["wo_t_" + key] = stop if hours is None else min(t0 + hours, stop)
+                with run_box:
+                    nxt_stop = min([t for t in pauses if t > tnow + 1e-9] + [24.0])
+                    to = "the end of the day" if nxt_stop >= 24.0 else f"the {int(nxt_stop):02d}:{int(nxt_stop % 1 * 60):02d} event"
+                    st.button("Start mission" if not started else "Resume mission", type="primary", width="stretch", on_click=run_to,
+                              icon=":material/play_arrow:", help=f"Runs the clock to {to}.")
+                    r2 = st.columns(2)
+                    r2[0].button("Run 1 h", width="stretch", on_click=run_to, args=(1.0,), icon=":material/skip_next:")
+                    r2[1].button("Run 3 h", width="stretch", on_click=run_to, args=(3.0,), icon=":material/fast_forward:")
+                    changed = started and v != plans[-1]
+                    st.markdown(f'<div class="cf-mono" style="color:{"#D9A441" if changed else "#8A929C"};margin:2px 0 4px 0">'
+                                + ("LEVERS MOVED · they take effect when you run the clock" if changed else
+                                   "Move a lever, then run the clock. Changes apply from the time shown.") + "</div>", unsafe_allow_html=True)
+                r3 = st.columns(2)
+                r3[0].button("Restart", width="stretch", on_click=rewind, icon=":material/replay:", disabled=not started)
+                r3[1].button("New numbers", width="stretch", on_click=new_numbers, key="nn0", icon=":material/casino:",
                              help="Same problem with different numbers. There are three sets.")
-                b2[1].button("Reset", width="stretch", on_click=reset_plant, icon=":material/restart_alt:", disabled=not last,
-                             help="Put every setting back to where this mission starts.")
+            with cl:
+                if started:
+                    st.markdown(f'<div class="cf-qstrip"><span class="cf-mono">THE QUESTION</span><br><b>{o.question}</b></div>', unsafe_allow_html=True)
+                else:
+                    mission_card(objectives=False)
+                st.markdown(gauges_html(o.targets, rows_now), unsafe_allow_html=True)
+                if SHOW_LOOPS and started:
+                    card('<div class="cf-mono" style="margin-bottom:4px">THE COOLING LOOPS RIGHT NOW</div>' + loops_html(day), "cf-card")
+                st.iframe(plant_html(day, start="end", focus="hall", play_from=st.session_state.get("wo_from_" + key) if started else None),
+                          height=PLANT_H)
             extras()
             T.tour("brief", T.BRIEF, FORCE)
         else:
-            day = run_wo(key, var, tuple(freeze(p) for p in plans), until)
-            if not finished:                             # ---- paused at an event
-                ev = [e for e in o.events if e.pause][stage - 1]
-                kind = dict(trip="trip", train="trip", heat="heat", load="load").get(ev.kind, "price")
-                card(alert(kind, f"{'⚠ ' if ev.kind in ('trip', 'train') else ''}PAUSED AT {int(ev.t):02d}:{int(ev.t % 1 * 60):02d}", ev.title, ev.text,
-                           "#E5574B" if ev.kind in ("trip", "train") else "#D9A441"), ("cf-alert" if ev.kind in ("trip", "train") else "cf-note") + " cf-event")
-                FX.fire("alarm" if ev.kind in ("trip", "train") else "notice", f"{key}-{var}-{tries}-p{stage}", SND)
-                dflt = dict(plans[-1])
-                if last and stage < len(last):               # repeat what you changed at this pause last time
-                    dflt.update({k: x for k, x in last[stage].items() if last[stage - 1].get(k) != x})
-                card(targets_table(evaluate(o, day.metrics)[1], so_far=True), "cf-card cf-targets")
-                pl, pr = st.columns([3.1, 1], gap="medium")
-                with pr.container(key="cf_ctl"):
-                    st.markdown(step("→", "Change the plant, then resume", "What you set applies from now to the end of the day."), unsafe_allow_html=True)
-                    if dflt != plans[-1]:
-                        st.caption("The change you made at this pause last time is already applied.")
-                    v = settings_toolbar(f"wo{key}{var}t{tries}s{stage}", o.locks, dflt, o.limits, vertical=True, loops=LOOPS, built=True)
-                    st.button("Resume mission", type="primary", width="stretch", on_click=lambda: plans.append(v), icon=":material/play_arrow:")
-                    st.button("Restart", width="stretch", on_click=lambda: plans.clear(), icon=":material/replay:")
-                    with st.expander("Hint"):
-                        st.write(o.hint)
-                with pl:
-                    if SHOW_LOOPS:
-                        card('<div class="cf-mono" style="margin-bottom:4px">THE COOLING LOOPS RIGHT NOW</div>' + loops_html(day), "cf-card")
-                    st.iframe(plant_html(day, start="end", focus="hall" if ev.kind in ("trip", "load", "train") else "tower"), height=PLANT_H)
-                T.tour("pause", T.PAUSE, FORCE)
-            else:                                        # ---- debrief
+            day = run_wo(key, var, tuple(freeze(p) for p in plans), 24.0, tuple(brk))
+            if True:                                     # ---- debrief
                 grade, rows = evaluate(o, day.metrics)
                 best = st.session_state["grades"].get(key)
                 if (best is None or grade < best) and not st.session_state.get("wo_gave_up_" + key):   # a played answer earns no medal
@@ -994,9 +1086,10 @@ elif view == "Missions":
                 def again():
                     st.session_state["wo_prev_" + key] = dict(day.metrics, short_MW=float(np.max(day.series["shortfall"])) / 1e6)
                     st.session_state["wo_last_" + key] = [dict(p) for p in plans]
+                    st.session_state["wo_lastbrk_" + key] = list(brk)
                     st.session_state["wo_try_" + key] = tries + 1
                     st.session_state["wo_gave_up_" + key] = False
-                    plans.clear()
+                    rewind()
                 def give_up():                     # start the step-by-step answer
                     again()
                     start_guide()
@@ -1008,7 +1101,8 @@ elif view == "Missions":
                     h2.button("Walk me through the answer, step by step", icon=":material/school:", on_click=give_up, key="pggive", width="stretch")
                 elif st.session_state.get("wo_gave_up_" + key):
                     card("<b>This is the reference answer you just built step by step.</b> Press <b>Try again</b> or <b>New numbers</b> to solve one alone.", "cf-note")
-                    ghost = run_wo(key, var, tuple(freeze(p) for p in last), 24.0) if last and len(last) == len(pauses) + 1 else None
+                    lastbrk = st.session_state.get("wo_lastbrk_" + key)
+                    ghost = run_wo(key, var, tuple(freeze(p) for p in last), 24.0, tuple(lastbrk)) if last and lastbrk is not None and len(lastbrk) == len(last) - 1 else None
                     H("The answer, drawn" + (" over your last attempt" if ghost is not None else ""))
                     st.iframe(draw_html(day, ghost=ghost), height=560)
                 nxt = ORDERS[(ORDERS.index(WORK_ORDERS[key]) + 1) % len(ORDERS)]
@@ -1016,10 +1110,12 @@ elif view == "Missions":
                             help="Same problem with different numbers. There are three sets.")
                 c[2].button(f"Next mission: {nxt.title}", width="stretch", type="primary" if grade in "AB" else "secondary", icon=":material/arrow_forward:", on_click=go, args=("Missions",), kwargs=dict(wo_key=nxt.key))
                 fx = None
-                if last and len(last) == len(plans):            # what changed since the previous attempt, and what it did
-                    when = ["at the start"] + [f"at {int(t):02d}:{int(t % 1 * 60):02d}" for t in pauses]
-                    fx = explain.effects(run_wo(key, var, tuple(freeze(p) for p in last), 24.0), day, labels="Since your last attempt: ",
-                                         stages=[(when[k], last[k], plans[k]) for k in range(len(plans))])
+                lb = st.session_state.get("wo_lastbrk_" + key)
+                if last and lb is not None and len(lb) == len(last) - 1:      # what changed since the previous attempt, and what it did
+                    same = list(lb) == list(brk)
+                    when = ["at the start"] + [f"at {int(t):02d}:{int(t % 1 * 60):02d}" for t in brk]
+                    fx = explain.effects(run_wo(key, var, tuple(freeze(p) for p in last), 24.0, tuple(lb)), day, labels="Since your last attempt: ",
+                                         stages=[(when[k], last[k], plans[k]) for k in range(len(plans))] if same else [("at the start", last[0], plans[0])])
                 if SHOW_LOOPS:
                     worst = float(day.series["hour"][int(np.nanargmax(day.series["T_inlet"]))])
                     card(f'<div class="cf-mono" style="margin-bottom:4px">THE COOLING LOOPS AT THE HOTTEST MOMENT · {int(worst):02d}:{int(worst % 1 * 60):02d}</div>'

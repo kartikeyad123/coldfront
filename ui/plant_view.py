@@ -64,7 +64,7 @@ def frames_from_day(day, every_s=300):
 SOUND = True        # set by the app from the Sound switch
 
 
-def plant_html(day, autoplay=False, start="hot", focus="chiller", compact=False, fx=None):
+def plant_html(day, autoplay=False, start="hot", focus="chiller", compact=False, fx=None, play_from=None):
     """fx: optional dict(head=str, items=[dict(dev=..., text=...)]) describing what
     a change of settings did; the named equipment is lit when the drawing opens."""
     s = day.settings
@@ -72,7 +72,7 @@ def plant_html(day, autoplay=False, start="hot", focus="chiller", compact=False,
     ev = [dict(t=e.t, until=e.until, title=e.title, text=e.text, kind=e.kind) for e in getattr(day, "events", ())]
     cfg = dict(nch=s.n_installed, tank=bool(s.tank), mode=s.rejection, limit=s.T_limit_C,
                thr=s.T_throttle, target=s.T_chws_C + s.approach_rack, liquid=s.rack_cooling == "liquid",
-               chws=s.T_chws_C, dT=s.dT_chw, dTcw=s.dT_cw, events=ev, autoplay=autoplay, start=start, focus=focus, compact=compact,
+               chws=getattr(day, "plans", [s])[-1].T_chws_C, dT=getattr(day, "plans", [s])[-1].dT_chw, dTcw=s.dT_cw, events=ev, autoplay=autoplay, playFrom=play_from, start=start, focus=focus, compact=compact,
                tankt=round(s.tank_mass / 1e3), tankMWh=s.tank_MWh, cap=s.chiller_cap_MW, fc=bool(s.free_cooling),
                hx=s.hx_approach, mchwd=round(s.Q_design / (CP_W * 6.0), 1), mcwd=round(1.17 * s.Q_design / (CP_W * 5.0), 1),
                snd=bool(SOUND), dP=s.dP_chw_kPa, peff=s.pump_eff, pmeff=s.pump_motor_eff, stat=s.static_head_frac, fx=fx,
@@ -422,17 +422,21 @@ function pipeFlow(id){
   if(id==="p_cwfc") return D.ffc[i]>0.01 ? `in use: moving ${f2(D.qfc[i])} MW with no compressor` : "not in use now";
   return D.qchg[i]>0.01 ? `charging at ${f2(D.qchg[i])} MW` : (D.qdis[i]>0.01 ? `discharging at ${f2(D.qdis[i])} MW` : "no flow now");
 }
+// pipes that are one line on the drawing are picked together
+const LINE={p_ret:["p_ret","p_ret2"],p_ret2:["p_ret","p_ret2"],p_tk1:["p_tk1","p_tk2"],p_tk2:["p_tk1","p_tk2"]};
+const lineOf=id=>LINE[id]||[id];
 function activeSet(){
   if(mode!=="all") return LOOPS[mode];
   if(!explore) return null;
-  if(selPipe){ const devs=Object.keys(CONN).filter(d=>CONN[d].pipes.includes(selPipe)); return {pipes:[selPipe],devs}; }
+  if(selPipe){ const ps=lineOf(selPipe), devs=Object.keys(CONN).filter(d=>ps.some(q=>CONN[d].pipes.includes(q))); return {pipes:ps,devs}; }
+  if(sel==="tank" && !C.tank) return {pipes:[],devs:["tank"]};        // not installed: it is connected to nothing
   const c=CONN[sel]; return {pipes:c.pipes,devs:[sel].concat(c.devs)};
 }
 function applyFocus(){
   const a=activeSet(), now=performance.now();
   document.querySelectorAll("#pv [data-part]").forEach(e=>{ const id=e.dataset.part;
     // three levels when exploring: the part you clicked is full strength, what it connects to is softer, the rest fades right out
-    const picked = mode==="all" && explore && (selPipe ? id===selPipe : id===sel);
+    const picked = mode==="all" && explore && (selPipe ? lineOf(selPipe).includes(id) : id===sel);
     e.style.opacity = !a ? 1 : (picked || (mode!=="all" && (a.pipes.includes(id)||a.devs.includes(id))) ? 1
                       : a.pipes.includes(id) ? (selPipe ? 0.5 : 1) : a.devs.includes(id) ? 0.5 : 0.08); });
   for(const id in PIPES){ const on = a && a.pipes.includes(id); PIPES[id].el.setAttribute("stroke-width", PIPES[id].w + (on?2:0)); }
@@ -441,6 +445,7 @@ function applyFocus(){
   else { box.style.display="block";
     if(mode!=="all") box.innerHTML=`<b>${LOOPS[mode].title}.</b> ${LOOPS[mode].text}<div class="flow">${mode==="collect"?pipeFlow("p_ret"):pipeFlow("p_cw2")}</div>`;
     else if(selPipe) box.innerHTML=`<b>${PIPES[selPipe].name}.</b> ${PIPES[selPipe].what}<div class="flow">Now: ${pipeFlow(selPipe)}</div>`;
+    else if(sel==="tank" && !C.tank) box.innerHTML="<b>Storage tank.</b> Not installed in this plant, so nothing is connected to it. Turn it on under Storage tank to see its pipes.";
     else { const c=CONN[sel]; box.innerHTML=`<b>${NAME[sel]()}.</b> ${c.text}<div class="flow">Upstream: ${c.up}<br>Downstream: ${c.down}</div>`; } }
   for(const dev in devG){ const g=devG[dev];
     const fxOn = C.fx && ((now<fxUntil && C.fx.items.some(x=>x.dev===dev)) || fxHover===dev);
@@ -664,6 +669,7 @@ if(C.compact){["panel","tl","modes","conn","fx","legend","pgauge","hgauge"].forE
 if(C.start==="end") i=N-1; else if(C.start==="zero") i=0; else { const mx=Math.max(...D.Tin), mn=Math.min(...D.Tin); i = (mx-mn>0.2) ? D.Tin.indexOf(mx) : D.Tdb.indexOf(Math.max(...D.Tdb)); if(i<0)i=0; }
 buildTimeline(); right(); draw(); animate();
 if(C.autoplay){ i=0; $("play").click(); }
+else if(C.playFrom!=null){ const k=D.hour.findIndex(h=>h>=C.playFrom-1e-9); if(k>=0 && k<N-1){ i=k; draw(); $("play").click(); } }
 // make the frame as tall as its content, so nothing is cut off and no space is wasted
 function fit(){ try{ const fe=window.frameElement; if(!fe) return; const h=Math.ceil($("pv").getBoundingClientRect().height)+8;
   if(Math.abs(parseFloat(fe.style.height||0)-h)>3){ fe.style.height=h+"px"; fe.setAttribute("height",h); } }catch(e){} }

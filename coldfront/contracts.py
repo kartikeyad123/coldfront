@@ -344,15 +344,16 @@ def plans_for(order: WorkOrder, steps):
     return out
 
 
-def run_order(order: WorkOrder, plans, until=24.0, dt=30.0):
+def run_order(order: WorkOrder, plans, until=24.0, dt=30.0, breaks=None):
     """Run a work order. plans[0] is used from midnight; plans[k] takes over at
-    the k-th event. Locked settings are enforced on every plan."""
+    the k-th event, or at breaks[k-1] when the operator changed the plant at times
+    of their own (the control room). Locked settings are enforced on every plan."""
     plans = [replace(p, **order.locks, tank_cyclic=False) for p in plans]
     built = {k: getattr(plans[0], k) for k in DESIGN_KEYS}      # hardware cannot be changed once the shift has begun
     plans = [replace(p, **built) for p in plans]
     for k, (lo, hi) in order.limits.items():        # allowed range of a setting in this work order
         plans = [replace(p, **{k: min(hi, max(lo, getattr(p, k)))}) for p in plans]
-    breaks = order.pauses[:len(plans) - 1]
+    breaks = list(order.pauses[:len(plans) - 1]) if breaks is None else list(breaks)[:len(plans) - 1]
     return simulate_plan(plans, breaks, order.climate, order.workload, dt, order.tariff, order.events, until)
 
 
